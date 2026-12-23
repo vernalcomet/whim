@@ -1,0 +1,168 @@
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+
+export interface PathSetupOptions {
+  homeDir: string;
+  cliPath: string;
+  shell?: string;
+  binDir?: string;
+}
+
+export interface PathSetupResult {
+  changed: boolean;
+  commandPath: string;
+  profilePath: string;
+  backupPath?: string;
+  reason?: 'already-exists';
+}
+
+export class PathSetupError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'PathSetupError';
+  }
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\"'\"'")}'`;
+}
+
+export function profilePathForShell(homeDir: string, shell = '/bin/zsh'): string {
+  switch (basename(shell)) {
+    case 'zsh':
+      return join(homeDir, '.zshrc');
+    case 'bash':
+      return join(homeDir, '.bash_profile');
+    case 'fish':
+      return join(homeDir, '.config', 'fish', 'config.fish');
+    default:
+      return join(homeDir, '.profile');
+  }
+}
+
+function pathLine(homeDir: string, binDir: string, shell: string): string {
+  if (basename(shell) === 'fish') {
+    return `set -gx PATH ${shellQuote(binDir)} $PATH`;
+  }
+  if (binDir === join(homeDir, '.local', 'bin')) {
+    return 'export PATH="$HOME/.local/bin:$PATH"';
+  }
+  return `export PATH=${shellQuote(binDir)}:"$PATH"`;
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+async function readIfExists(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+async function writeAtomic(path: string, data: string, mode: number): Promise<void> {
+  const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, data, { encoding: 'utf8', mode, flag: 'wx' });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
+}
+
+function profileContainsPath(content: string, binDir: string): boolean {
+  return content.split('\n').some((line) => {
+    const trimmed = line.trim();
+    return (
+      (trimmed.includes('PATH') && trimmed.includes(binDir)) ||
+      (trimmed.includes('PATH') && trimmed.includes('.local/bin'))
+    );
+  });
+}
+
+export async function isWhimCommandPresent(
+  homeDir: string,
+  binDir = join(homeDir, '.local', 'bin'),
+): Promise<boolean> {
+  return exists(join(binDir, 'whim'));
+}
+
+/**
+ * Install a user-level whim launcher and add its directory to the detected
+ * shell profile. Existing commands are never overwritten.
+ */
+export async function setupWhimPath(options: PathSetupOptions): Promise<PathSetupResult> {
+  const homeDir = resolve(options.homeDir);
+  const binDir = resolve(options.binDir ?? join(homeDir, '.local', 'bin'));
+  const commandPath = join(binDir, 'whim');
+  const profilePath = profilePathForShell(homeDir, options.shell);
+  if (await exists(commandPath)) {
+    return { changed: false, commandPath, profilePath, reason: 'already-exists' };
+  }
+
+  const cliPath = resolve(options.cliPath);
+  try {
+    if (!(await stat(cliPath)).isFile()) throw new Error('not a file');
+  } catch (error) {
+    throw new PathSetupError(`Whim CLI path is not a file: ${cliPath}`, { cause: error });
+  }
+
+  const shell = options.shell ?? '/bin/zsh';
+  const line = pathLine(homeDir, binDir, shell);
+  const originalProfile = await readIfExists(profilePath);
+  const profileNeedsUpdate = originalProfile === undefined || !profileContainsPath(originalProfile, binDir);
+  let backupPath: string | undefined;
+  let profileChanged = false;
+  let commandCreated = false;
+
+  try {
+    if (profileNeedsUpdate) {
+      await mkdir(dirname(profilePath), { recursive: true });
+      if (originalProfile !== undefined) {
+        backupPath = `${profilePath}.whim-backup-${randomUUID()}`;
+        await copyFile(profilePath, backupPath, constants.COPYFILE_EXCL);
+      }
+      const separator = originalProfile && !originalProfile.endsWith('\n') ? '\n' : '';
+      const updated = `${originalProfile ?? ''}${separator}${line}\n`;
+      const mode = originalProfile === undefined ? 0o644 : (await stat(profilePath)).mode;
+      await writeAtomic(profilePath, updated, mode);
+      profileChanged = true;
+    }
+
+    await mkdir(binDir, { recursive: true, mode: 0o755 });
+    const launcher = `#!/bin/sh\nexec /usr/bin/env node ${shellQuote(cliPath)} "$@"\n`;
+    await writeFile(commandPath, launcher, { encoding: 'utf8', mode: 0o755, flag: 'wx' });
+    commandCreated = true;
+    await chmod(commandPath, 0o755);
+    return { changed: true, commandPath, profilePath, backupPath };
+  } catch (error) {
+    if (commandCreated) await rm(commandPath, { force: true }).catch(() => undefined);
+    if (profileChanged) {
+      if (originalProfile === undefined) await rm(profilePath, { force: true }).catch(() => undefined);
+      else await writeAtomic(profilePath, originalProfile, (await stat(profilePath)).mode).catch(() => undefined);
+    }
+    if (error instanceof PathSetupError) throw error;
+    throw new PathSetupError(`Could not configure Whim PATH: ${String(error)}`, { cause: error });
+  }
+}

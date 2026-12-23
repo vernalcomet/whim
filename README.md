@@ -34,6 +34,8 @@ The FFmpeg source manager resolves binaries only from Whim's managed official-so
 
 Alpha capture was also tested with `npm run prototype:alpha`. The transparent-window prototype produced an RGB PNG without an alpha channel, so alpha formats remain disabled rather than silently discarding transparency.
 
+The `.app` entry point is available as `npm run app`. It does not start an encode. If no user-level `whim` command exists, it shows an English Add to PATH / Cancel dialog; approval creates a user-level launcher and updates the detected shell profile with a backup, while cancellation makes no changes. Existing `whim` commands are never overwritten.
+
 ## Development
 
 ```sh

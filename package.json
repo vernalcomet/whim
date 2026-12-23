@@ -12,7 +12,8 @@
     "test": "vitest run",
     "dev": "npm run build && node dist/cli/main.js",
     "prototype": "npm run build && electron dist/electron/prototypeMain.js",
-    "prototype:alpha": "npm run build && electron dist/electron/alphaPrototypeMain.js"
+    "prototype:alpha": "npm run build && electron dist/electron/alphaPrototypeMain.js",
+    "app": "npm run build && electron dist/app/main.js"
   },
   "license": "MIT",
   "devDependencies": {
