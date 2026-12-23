@@ -31,6 +31,8 @@ npm run prototype
 
 The prototype places an animated capture view below an opaque progress view in one native `BaseWindow`, then captures only the lower `WebContents`. It writes `whim-window-prototype.png` to the system temporary directory. On the current macOS/Electron prototype, the captured image excludes the progress UI; a 640×360 capture rectangle at device pixel ratio 2 produced a 1280×720 PNG. The job validates either CSS-sized or device-sized captures and never resizes them implicitly.
 
+The encoder uses the full display rather than the work area and expands its capture view when a container is larger than the display. This preserves Retina dimensions and full-screen content without cropping. Negative target coordinates are rejected rather than silently clipped. On macOS 27, Whim disables only Chromium's Metal shader cache to avoid a GPU-helper sandbox-extension warning; the renderer sandbox and hardware acceleration remain enabled.
+
 The FFmpeg source manager resolves binaries only from Whim's managed official-source build directory. It downloads the official release archive and signing key, verifies the signature with OpenPGP.js (no `gpg` executable is required), and builds `ffmpeg` and `ffprobe`. Homebrew's x264, libvpx, Opus, and nasm development tools are added only to the build environment; no Homebrew or system `ffmpeg`/`ffprobe` executable is used as a fallback. The official-source build and macOS E2E exports of PNG, MP4, WebM, and MOV (including trimmed audio) have passed on this machine.
 
 Alpha capture was also tested with `npm run prototype:alpha`. The transparent-window prototype produced an RGB PNG without an alpha channel, so alpha formats remain disabled rather than silently discarding transparency.

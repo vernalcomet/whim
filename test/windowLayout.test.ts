@@ -36,6 +36,23 @@ describe('encode window layout', () => {
     expect(layout.progressView).toEqual({ x: 0, y: 0, width: 640, height: 360 });
   });
 
+  it('uses the full display height instead of the work-area height', () => {
+    const layout = createJobWindowLayout(
+      { width: 1920, height: 1050 },
+      { width: 1920, height: 1080 },
+    );
+    expect(layout.window).toEqual({ width: 640, height: 360 });
+    expect(layout.captureView).toEqual({ x: 0, y: 0, width: 1920, height: 1080 });
+  });
+
+  it('supports a virtual capture area larger than the display', () => {
+    const layout = createJobWindowLayout(
+      { width: 1920, height: 1050 },
+      { width: 2560, height: 1440 },
+    );
+    expect(layout.captureView).toEqual({ x: 0, y: 0, width: 2560, height: 1440 });
+  });
+
   it('rejects an invalid work area', () => {
     expect(() => createJobWindowLayout({ width: 0, height: 100 })).toThrow('work area');
   });

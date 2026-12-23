@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { app, dialog } from 'electron';
 import { isHelperRuntime } from '../shared/bundle.js';
+import { configureElectronRuntime } from '../electron/runtime.js';
 import { defaultCliPath, runAppSetup } from './run.js';
 
 async function runSetup(): Promise<void> {
@@ -47,6 +48,11 @@ async function main(): Promise<void> {
   }
   await runSetup();
 }
+
+// Configure Chromium synchronously in both setup and helper entry points. The
+// helper is imported dynamically below, so waiting for that import is too late
+// to guarantee that the switch is present before Electron becomes ready.
+configureElectronRuntime();
 
 // Let Electron finish evaluating the main module before waiting for `ready`.
 // A top-level await here can leave setup waiting forever.

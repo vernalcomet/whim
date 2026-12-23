@@ -1,4 +1,9 @@
-import { ipcMain, type IpcMainEvent, type WebContents } from 'electron';
+import {
+  ipcMain,
+  type IpcMainEvent,
+  type WebContents,
+  type WebContentsView,
+} from 'electron';
 import type { WhimMessage } from '../shared/protocol.js';
 import type { CaptureBackend, CaptureRect } from './capture.js';
 import type { RequestCoordinator } from './request.js';
@@ -19,6 +24,7 @@ export class ElectronCaptureBackend implements CaptureBackend {
   constructor(
     private readonly contents: WebContents,
     private readonly coordinator: RequestCoordinator,
+    private readonly view?: WebContentsView,
   ) {
     this.responseListener = (event, message) => {
       if (event.sender !== this.contents) return;
@@ -50,6 +56,43 @@ export class ElectronCaptureBackend implements CaptureBackend {
     await this.hostReady;
     if (this.closed || this.contents.isDestroyed()) throw new Error('Capture webContents is closed.');
     this.contents.send(COMMAND_CHANNEL, message);
+  }
+
+  async prepareCapture(rect: CaptureRect): Promise<void> {
+    if (!this.view) return;
+    if (this.closed || this.contents.isDestroyed()) throw new Error('Capture webContents is closed.');
+    if (!Object.values(rect).every((value) => Number.isFinite(value))) {
+      throw new Error('The container has invalid capture dimensions.');
+    }
+    if (rect.x < 0 || rect.y < 0) {
+      throw new Error('Negative container coordinates are not supported for capture.');
+    }
+    if (rect.width <= 0 || rect.height <= 0) {
+      throw new Error('The container capture dimensions must be positive.');
+    }
+    const right = rect.x + rect.width;
+    const bottom = rect.y + rect.height;
+    if (
+      !Number.isFinite(right) ||
+      !Number.isFinite(bottom) ||
+      right > 2_147_483_647 ||
+      bottom > 2_147_483_647
+    ) {
+      throw new Error('The container is too large to capture.');
+    }
+    const bounds = this.view.getBounds();
+    const width = Math.max(bounds.width, Math.ceil(right));
+    const height = Math.max(bounds.height, Math.ceil(bottom));
+    if (width === bounds.width && height === bounds.height) return;
+
+    // WebContentsView bounds are in DIPs and may extend beyond the small
+    // native window. Growing the view also grows the host iframe viewport;
+    // waiting for two paints lets the target page lay out at that size before
+    // the first render/capture request is processed.
+    this.view.setBounds({ ...bounds, width, height });
+    await this.contents.executeJavaScript(
+      'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    );
   }
 
   async capture(rect: CaptureRect): Promise<Buffer> {

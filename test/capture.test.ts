@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   CaptureSession,
+  WhimCapturePreparationTimeoutError,
   WhimCaptureTimeoutError,
+  normalizeGeometry,
   type CaptureBackend,
   type CaptureRect,
 } from '../src/electron/capture.js';
@@ -29,12 +31,14 @@ interface FakeBehavior {
   renderError?: boolean;
   renderErrorFatal?: boolean;
   renderedGeometry?: typeof geometry;
+  prepareCapture?: (rect: CaptureRect) => void | Promise<void>;
   capture?: (rect: CaptureRect) => Promise<Buffer>;
 }
 
 class FakeBackend implements CaptureBackend {
   readonly messages: WhimMessage[] = [];
   readonly rects: CaptureRect[] = [];
+  readonly preparations: CaptureRect[] = [];
 
   constructor(
     private readonly coordinator: RequestCoordinator,
@@ -83,6 +87,11 @@ class FakeBackend implements CaptureBackend {
     });
   }
 
+  async prepareCapture(rect: CaptureRect): Promise<void> {
+    this.preparations.push(rect);
+    await this.behavior.prepareCapture?.(rect);
+  }
+
   async capture(rect: CaptureRect): Promise<Buffer> {
     this.rects.push(rect);
     return this.behavior.capture?.(rect) ?? Buffer.from('fake png');
@@ -103,6 +112,30 @@ describe('CaptureSession', () => {
     expect(backend.rects[0]).toEqual({ x: 10, y: 20, width: 320, height: 180 });
     await expect(readFile(result.files[0], 'utf8')).resolves.toBe('fake png');
     session.close();
+  });
+
+  it('prepares a larger capture view without treating viewport growth as a container resize', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), 'whim-capture-'));
+    cleanups.push(() => rm(outputDir, { recursive: true, force: true }));
+    const coordinator = new RequestCoordinator('session');
+    const backend = new FakeBackend(coordinator, {
+      renderedGeometry: { ...geometry, viewportHeight: 400 },
+    });
+    const session = new CaptureSession({ coordinator, backend, outputDir, settleMs: 0 });
+    await session.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    await session.captureRange(0, 0);
+    expect(backend.preparations).toEqual([{ x: 10, y: 20, width: 320, height: 180 }]);
+    expect(backend.rects).toEqual([{ x: 10, y: 20, width: 320, height: 180 }]);
+    session.close();
+  });
+
+  it('rejects negative container coordinates', () => {
+    expect(() => normalizeGeometry({ ...geometry, x: -1 })).toThrow(
+      'Negative container coordinates',
+    );
+    expect(() => normalizeGeometry({ ...geometry, y: -1 })).toThrow(
+      'Negative container coordinates',
+    );
   });
 
   it('requires initialization and valid geometry', async () => {
@@ -169,6 +202,59 @@ describe('CaptureSession', () => {
     await geometrySession.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
     await expect(geometrySession.captureRange(0, 0)).rejects.toThrow('geometry changed');
     geometrySession.close();
+  });
+
+  it('does not hide a responsive target resize behind viewport growth', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), 'whim-capture-'));
+    cleanups.push(() => rm(outputDir, { recursive: true, force: true }));
+    const coordinator = new RequestCoordinator('responsive');
+    const backend = new FakeBackend(coordinator, {
+      renderedGeometry: {
+        ...geometry,
+        width: geometry.width + 1,
+        viewportWidth: geometry.viewportWidth + 1,
+        viewportHeight: geometry.viewportHeight + 1,
+      },
+    });
+    const session = new CaptureSession({ coordinator, backend, outputDir, settleMs: 0 });
+    await session.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    await expect(session.captureRange(0, 0)).rejects.toThrow('geometry changed');
+    session.close();
+  });
+
+  it('rejects device pixel ratio changes', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), 'whim-capture-'));
+    cleanups.push(() => rm(outputDir, { recursive: true, force: true }));
+    const coordinator = new RequestCoordinator('pixel-ratio');
+    const backend = new FakeBackend(coordinator, {
+      renderedGeometry: { ...geometry, devicePixelRatio: 2 },
+    });
+    const session = new CaptureSession({ coordinator, backend, outputDir, settleMs: 0 });
+    await session.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    await expect(session.captureRange(0, 0)).rejects.toThrow('geometry changed');
+    session.close();
+  });
+
+  it('times out capture view preparation before rendering', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), 'whim-capture-'));
+    cleanups.push(() => rm(outputDir, { recursive: true, force: true }));
+    const coordinator = new RequestCoordinator('preparation-timeout');
+    const backend = new FakeBackend(coordinator, {
+      prepareCapture: () => new Promise<void>(() => undefined),
+    });
+    const session = new CaptureSession({
+      coordinator,
+      backend,
+      outputDir,
+      settleMs: 0,
+      captureTimeoutMs: 5,
+    });
+    await session.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    await expect(session.captureRange(0, 0)).rejects.toBeInstanceOf(
+      WhimCapturePreparationTimeoutError,
+    );
+    expect(backend.messages.some((message) => message.type === 'render')).toBe(false);
+    session.close();
   });
 
   it('times out capturePage with frame and request context', async () => {

@@ -19,9 +19,12 @@ import { createHostHtml } from './hostHtml.js';
 import { getPreloadPath } from './paths.js';
 import { createProgressHtml, createProgressUpdateScript } from './progressHtml.js';
 import { RequestCoordinator } from './request.js';
+import { configureElectronRuntime } from './runtime.js';
 import { startWhimServer, type WhimServer } from './server.js';
 import { createJobWindowLayout } from './windowLayout.js';
 import { executeEncodeJob, type EncodeProgress } from './job.js';
+
+configureElectronRuntime();
 
 type ProgressInput = EncodeProgress | { stage: 'ffmpeg' };
 
@@ -132,7 +135,8 @@ async function runJob(config: WhimJobConfig): Promise<void> {
       hostHtml: createHostHtml(),
       clientScript: WHIM_CLIENT_SCRIPT,
     });
-    const layout = createJobWindowLayout(screen.getPrimaryDisplay().workAreaSize);
+    const display = screen.getPrimaryDisplay();
+    const layout = createJobWindowLayout(display.workAreaSize, display.size);
     window = new BaseWindow({
       width: layout.window.width,
       height: layout.window.height,
@@ -175,7 +179,7 @@ async function runJob(config: WhimJobConfig): Promise<void> {
     process.once('SIGINT', onSigint);
     process.once('SIGTERM', onSigterm);
 
-    backend = new ElectronCaptureBackend(captureView.webContents, coordinator);
+    backend = new ElectronCaptureBackend(captureView.webContents, coordinator, captureView);
     const captureBackend = backend;
     preventExternalNavigation(captureView.webContents, server.origin, (error) =>
       captureBackend.fail(error),

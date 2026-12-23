@@ -27,7 +27,9 @@ Options:
 Notes:
   - The current directory must contain index.html.
   - The start and end frames are both included.
-  - The target container must exist and keep a stable size during the job.
+  - The target container must exist and keep a stable rectangle during the job.
+    Whim expands its capture view for containers larger than the display.
+    Negative target coordinates are rejected instead of being clipped.
   - PNG sequences use the original frame numbers.
   - PNG output ignores audio with a warning.
   - Audio is trimmed to the inclusive frame range for video output.
@@ -78,7 +80,9 @@ Raw postMessage protocol (version 1):
 
   Geometry contains x, y, width, height, viewportWidth, viewportHeight and
   optional scrollX, scrollY, devicePixelRatio. Width and height must be positive
-  integers in v0.1.0, and geometry must not change during a job.
+  integers in v0.1.0. The target rectangle and device pixel ratio must remain
+  stable; Whim may resize the iframe viewport to fit the capture view. Negative
+  target x/y coordinates are not supported in v0.1.0.
 
   --force can ignore non-fatal page JavaScript errors during audio/render only.
   It never suppresses setup failures, fatal page errors, protocol errors,

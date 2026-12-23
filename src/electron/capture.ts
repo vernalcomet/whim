@@ -22,6 +22,8 @@ export interface CaptureRect {
 
 export interface CaptureBackend {
   send(message: WhimMessage): void | Promise<void>;
+  /** Grow a native capture view when the measured container exceeds it. */
+  prepareCapture?(rect: CaptureRect): void | Promise<void>;
   capture(rect: CaptureRect): Promise<Buffer>;
 }
 
@@ -58,6 +60,29 @@ export class WhimCaptureTimeoutError extends Error {
   }
 }
 
+export class WhimCapturePreparationTimeoutError extends Error {
+  constructor(readonly frame: number) {
+    super(`Capture preparation timed out for frame ${frame}.`);
+    this.name = 'WhimCapturePreparationTimeoutError';
+  }
+}
+
+async function withTimeout<T>(
+  operation: () => T | PromiseLike<T>,
+  timeoutMs: number,
+  createError: () => Error,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(createError()), timeoutMs);
+  });
+  try {
+    return await Promise.race([operation(), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function normalizeGeometry(geometry: ContainerGeometry): ContainerGeometry {
   if (!isRecord(geometry)) throw new WhimProtocolError('Missing container geometry.');
   const values = [
@@ -75,6 +100,9 @@ export function normalizeGeometry(geometry: ContainerGeometry): ContainerGeometr
     if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) {
       throw new WhimProtocolError('Container geometry contains invalid optional values.');
     }
+  }
+  if (geometry.x < 0 || geometry.y < 0) {
+    throw new WhimProtocolError('Negative container coordinates are not supported for capture.');
   }
   if (
     geometry.width <= 0 ||
@@ -107,13 +135,15 @@ export function normalizeGeometry(geometry: ContainerGeometry): ContainerGeometr
 }
 
 function sameGeometry(a: ContainerGeometry, b: ContainerGeometry): boolean {
+  // prepareCapture() may grow the native view after the initial measurement.
+  // That changes the iframe viewport, but must not be mistaken for a target
+  // container resize. The captured rectangle and its scale must stay stable.
   return (
     a.x === b.x &&
     a.y === b.y &&
     a.width === b.width &&
     a.height === b.height &&
-    a.viewportWidth === b.viewportWidth &&
-    a.viewportHeight === b.viewportHeight
+    (a.devicePixelRatio ?? 1) === (b.devicePixelRatio ?? 1)
   );
 }
 
@@ -200,8 +230,38 @@ export class CaptureSession {
     this.options.onWarning?.(message);
   }
 
+  private captureRect(): CaptureRect {
+    if (!this.geometry) throw new Error('Capture session has not been initialized.');
+    const rect = {
+      x: this.geometry.x + this.offset.x,
+      y: this.geometry.y + this.offset.y,
+      width: this.geometry.width,
+      height: this.geometry.height,
+    };
+    if (!Object.values(rect).every((value) => Number.isFinite(value))) {
+      throw new WhimProtocolError('Capture rectangle contains invalid values.');
+    }
+    if (rect.x < 0 || rect.y < 0) {
+      throw new WhimProtocolError('Negative container coordinates are not supported for capture.');
+    }
+    return rect;
+  }
+
+  private async prepareCapture(rect: CaptureRect, frame: number): Promise<void> {
+    const prepare = this.options.backend.prepareCapture;
+    if (!prepare) return;
+    await withTimeout(
+      () => prepare.call(this.options.backend, rect),
+      this.captureTimeoutMs,
+      () => new WhimCapturePreparationTimeoutError(frame),
+    );
+  }
+
   private async captureFrame(frame: number): Promise<string> {
     if (!this.geometry) throw new Error('Capture session has not been initialized.');
+    // The first measurement can be larger than the initial native view. Grow
+    // the view before rendering so the iframe itself receives the full size.
+    await this.prepareCapture(this.captureRect(), frame);
     const request = this.options.coordinator.request<RenderedPayload>('render', { frame });
     let rendered: RenderedPayload;
     try {
@@ -222,15 +282,16 @@ export class CaptureSession {
       if (!sameGeometry(this.geometry, current)) {
         throw new WhimProtocolError(`Container geometry changed at frame ${frame}.`);
       }
+      // Keep the latest viewport for subsequent measurements. Viewport-only
+      // changes are expected when prepareCapture() grows the native view.
+      this.geometry = current;
     }
     if (this.settleMs > 0) await sleep(this.settleMs);
-    const rect: CaptureRect = {
-      x: this.geometry.x + this.offset.x,
-      y: this.geometry.y + this.offset.y,
-      width: this.geometry.width,
-      height: this.geometry.height,
-    };
-    const png = await this.captureWithTimeout(rect, frame, request.message.requestId);
+    const png = await this.captureWithTimeout(
+      this.captureRect(),
+      frame,
+      request.message.requestId,
+    );
     if (png.byteLength === 0) throw new Error(`Captured an empty image for frame ${frame}.`);
     const path = join(this.options.outputDir, frameFileName(frame));
     await writeFile(path, png, { flag: 'wx' });
@@ -242,16 +303,10 @@ export class CaptureSession {
     frame: number,
     requestId: string,
   ): Promise<Buffer> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(new WhimCaptureTimeoutError(frame, requestId));
-      }, this.captureTimeoutMs);
-    });
-    try {
-      return await Promise.race([this.options.backend.capture(rect), timeout]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    return withTimeout(
+      () => this.options.backend.capture(rect),
+      this.captureTimeoutMs,
+      () => new WhimCaptureTimeoutError(frame, requestId),
+    );
   }
 }
