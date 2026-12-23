@@ -8,7 +8,9 @@ This first implementation increment provides the TypeScript project skeleton and
 
 - argument parsing and validation
 - `--help`, `--version`, and `--help-md`
-- unit tests for the CLI foundation
+- page protocol types, request correlation, timeouts, and page-error handling
+- loopback-only static server with MIME, Range requests, and path traversal protection
+- unit and integration tests for these foundations
 
 The full Electron capture pipeline and FFmpeg execution are not implemented yet. A window-layout prototype is available:
 

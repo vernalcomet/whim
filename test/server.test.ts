@@ -1,0 +1,62 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { startWhimServer, type WhimServer } from '../src/electron/server.js';
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
+});
+
+async function fixture(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'whim-server-'));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'index.html'), '<h1>Whim</h1>');
+  await writeFile(join(root, 'asset.txt'), '0123456789');
+  await mkdir(join(root, '.git'));
+  await writeFile(join(root, '.git', 'secret'), 'secret');
+  return root;
+}
+
+describe('Whim local server', () => {
+  it('serves index.html and static assets only on loopback', async () => {
+    const root = await fixture();
+    const server = await startWhimServer({ rootDir: root });
+    cleanups.push(server.close);
+    expect(server.origin.startsWith('http://127.0.0.1:')).toBe(true);
+    await expect((await fetch(`${server.origin}/`)).text()).resolves.toBe('<h1>Whim</h1>');
+    await expect((await fetch(`${server.origin}/asset.txt`)).text()).resolves.toBe('0123456789');
+    expect((await fetch(`${server.origin}/.git/secret`)).status).toBe(404);
+  });
+
+  it('supports byte ranges and rejects invalid ranges', async () => {
+    const root = await fixture();
+    const server = await startWhimServer({ rootDir: root });
+    cleanups.push(server.close);
+    const response = await fetch(`${server.origin}/asset.txt`, { headers: { range: 'bytes=2-5' } });
+    expect(response.status).toBe(206);
+    expect(response.headers.get('content-range')).toBe('bytes 2-5/10');
+    await expect(response.text()).resolves.toBe('2345');
+    expect((await fetch(`${server.origin}/asset.txt`, { headers: { range: 'bytes=20-30' } })).status).toBe(416);
+  });
+
+  it('serves the host route without exposing other Whim routes', async () => {
+    const root = await fixture();
+    const server = await startWhimServer({ rootDir: root, hostHtml: '<iframe src="/"></iframe>' });
+    cleanups.push(server.close);
+    await expect((await fetch(`${server.origin}/__whim/host`)).text()).resolves.toContain('<iframe');
+    expect((await fetch(`${server.origin}/__whim/private`)).status).toBe(404);
+  });
+
+  it('does not follow symlinks outside the served root', async () => {
+    const root = await fixture();
+    const outside = await mkdtemp(join(tmpdir(), 'whim-outside-'));
+    cleanups.push(() => rm(outside, { recursive: true, force: true }));
+    await writeFile(join(outside, 'secret.txt'), 'secret');
+    await symlink(join(outside, 'secret.txt'), join(root, 'link.txt'));
+    const server = await startWhimServer({ rootDir: root });
+    cleanups.push(server.close);
+    expect((await fetch(`${server.origin}/link.txt`)).status).toBe(403);
+  });
+});
