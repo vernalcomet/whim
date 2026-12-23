@@ -48,7 +48,9 @@ async function main(): Promise<void> {
   await runSetup();
 }
 
-await main().catch((error: unknown) => {
+// Let Electron finish evaluating the main module before waiting for `ready`.
+// A top-level await here can leave setup waiting forever.
+void main().catch((error: unknown) => {
   console.error(`Whim: ${error instanceof Error ? error.message : String(error)}`);
   app.exit(1);
 });
