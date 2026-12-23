@@ -49,6 +49,20 @@ describe('Whim local server', () => {
     expect((await fetch(`${server.origin}/__whim/private`)).status).toBe(404);
   });
 
+  it('injects and serves the Whim browser client', async () => {
+    const root = await fixture();
+    const server = await startWhimServer({
+      rootDir: root,
+      clientScript: 'window.__whimClient = true;',
+    });
+    cleanups.push(server.close);
+    const html = await (await fetch(`${server.origin}/`)).text();
+    expect(html).toContain('<script src="/__whim/client.js"></script>');
+    await expect((await fetch(`${server.origin}/__whim/client.js`)).text()).resolves.toBe(
+      'window.__whimClient = true;',
+    );
+  });
+
   it('does not follow symlinks outside the served root', async () => {
     const root = await fixture();
     const outside = await mkdtemp(join(tmpdir(), 'whim-outside-'));

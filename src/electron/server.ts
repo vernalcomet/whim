@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -27,6 +27,7 @@ const MIME_TYPES: Record<string, string> = {
 export interface WhimServerOptions {
   rootDir: string;
   hostHtml?: string;
+  clientScript?: string;
 }
 
 export interface WhimServer {
@@ -65,6 +66,7 @@ async function serveFile(
   response: ServerResponse,
   rootDir: string,
   pathname: string,
+  clientScript?: string,
 ): Promise<void> {
   let decoded: string;
   try {
@@ -103,7 +105,7 @@ async function serveFile(
     const indexPath = join(realCandidate, 'index.html');
     try {
       info = await stat(indexPath);
-      return serveFile(request, response, realRoot, relative(realRoot, indexPath));
+      return serveFile(request, response, realRoot, relative(realRoot, indexPath), clientScript);
     } catch {
       sendText(response, 404, 'Not found');
       return;
@@ -111,6 +113,30 @@ async function serveFile(
   }
   if (!info.isFile()) {
     sendText(response, 404, 'Not found');
+    return;
+  }
+
+  const isIndexHtml =
+    clientScript !== undefined &&
+    extname(realCandidate).toLowerCase() === '.html' &&
+    (relativePath === 'index.html' || relativePath.endsWith('/index.html'));
+  if (isIndexHtml) {
+    const original = await readFile(realCandidate, 'utf8');
+    const script = '<script src="/__whim/client.js"></script>';
+    const headIndex = original.toLowerCase().indexOf('</head>');
+    const html = original.includes('/__whim/client.js')
+      ? original
+      : headIndex >= 0
+        ? `${original.slice(0, headIndex)}${script}${original.slice(headIndex)}`
+        : `${script}${original}`;
+    const body = Buffer.from(html, 'utf8');
+    response.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': body.byteLength,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.end(request.method === 'HEAD' ? undefined : body);
     return;
   }
 
@@ -161,11 +187,22 @@ export async function startWhimServer(options: WhimServerOptions): Promise<WhimS
         response.end(request.method === 'HEAD' ? undefined : body);
         return;
       }
+      if (requestUrl.pathname === '/__whim/client.js' && options.clientScript !== undefined) {
+        const body = Buffer.from(options.clientScript, 'utf8');
+        response.writeHead(200, {
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Content-Length': body.byteLength,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        response.end(request.method === 'HEAD' ? undefined : body);
+        return;
+      }
       if (requestUrl.pathname.startsWith('/__whim/')) {
         sendText(response, 404, 'Not found');
         return;
       }
-      await serveFile(request, response, rootDir, requestUrl.pathname);
+      await serveFile(request, response, rootDir, requestUrl.pathname, options.clientScript);
     })().catch(() => {
       if (!response.headersSent) sendText(response, 500, 'Internal server error');
       else response.destroy();
