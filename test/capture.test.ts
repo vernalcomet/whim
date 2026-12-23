@@ -2,8 +2,13 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CaptureSession, type CaptureBackend, type CaptureRect } from '../src/electron/capture.js';
-import { RequestCoordinator } from '../src/electron/request.js';
+import {
+  CaptureSession,
+  WhimCaptureTimeoutError,
+  type CaptureBackend,
+  type CaptureRect,
+} from '../src/electron/capture.js';
+import { RequestCoordinator, WhimPageError } from '../src/electron/request.js';
 import { PAGE_SOURCE, PROTOCOL_VERSION, type WhimMessage } from '../src/shared/protocol.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -20,11 +25,21 @@ const geometry = {
   viewportHeight: 360,
 };
 
+interface FakeBehavior {
+  renderError?: boolean;
+  renderErrorFatal?: boolean;
+  renderedGeometry?: typeof geometry;
+  capture?: (rect: CaptureRect) => Promise<Buffer>;
+}
+
 class FakeBackend implements CaptureBackend {
   readonly messages: WhimMessage[] = [];
   readonly rects: CaptureRect[] = [];
 
-  constructor(private readonly coordinator: RequestCoordinator) {}
+  constructor(
+    private readonly coordinator: RequestCoordinator,
+    private readonly behavior: FakeBehavior = {},
+  ) {}
 
   async send(message: WhimMessage): Promise<void> {
     this.messages.push(message);
@@ -40,18 +55,37 @@ class FakeBackend implements CaptureBackend {
       } else if (message.type === 'audio') {
         this.coordinator.handleMessage({ ...base, type: 'audio', payload: { hasAudio: false } });
       } else if (message.type === 'render') {
-        this.coordinator.handleMessage({
-          ...base,
-          type: 'rendered',
-          payload: { frame: (message.payload as { frame: number }).frame },
-        });
+        const frame = (message.payload as { frame: number }).frame;
+        if (this.behavior.renderError) {
+          this.coordinator.handleMessage({
+            ...base,
+            type: 'error',
+            payload: {
+              stage: 'render',
+              message: 'page render failed',
+              frame,
+              fatal: this.behavior.renderErrorFatal === true,
+            },
+          });
+        } else {
+          this.coordinator.handleMessage({
+            ...base,
+            type: 'rendered',
+            payload: {
+              frame,
+              ...(this.behavior.renderedGeometry
+                ? { geometry: this.behavior.renderedGeometry }
+                : {}),
+            },
+          });
+        }
       }
     });
   }
 
   async capture(rect: CaptureRect): Promise<Buffer> {
     this.rects.push(rect);
-    return Buffer.from('fake png');
+    return this.behavior.capture?.(rect) ?? Buffer.from('fake png');
   }
 }
 
@@ -79,6 +113,80 @@ describe('CaptureSession', () => {
     const session = new CaptureSession({ coordinator, backend, outputDir, settleMs: 0 });
     await expect(session.captureRange(0, 0)).rejects.toThrow('initialized');
     await session.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    session.close();
+  });
+
+  it('allows nonfatal page errors with force but not without it', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), 'whim-capture-'));
+    cleanups.push(() => rm(outputDir, { recursive: true, force: true }));
+    const coordinator = new RequestCoordinator('session');
+    const backend = new FakeBackend(coordinator, { renderError: true });
+    const warnings: string[] = [];
+    const session = new CaptureSession({
+      coordinator,
+      backend,
+      outputDir,
+      settleMs: 0,
+      force: true,
+      onWarning: (warning) => warnings.push(warning),
+    });
+    await session.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    await expect(session.captureRange(0, 0)).resolves.toMatchObject({ files: [join(outputDir, '0000.png')] });
+    expect(warnings).toHaveLength(1);
+    session.close();
+
+    const strictCoordinator = new RequestCoordinator('strict');
+    const strictBackend = new FakeBackend(strictCoordinator, { renderError: true });
+    const strict = new CaptureSession({ coordinator: strictCoordinator, backend: strictBackend, outputDir, settleMs: 0 });
+    await strict.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    await expect(strict.captureRange(0, 0)).rejects.toBeInstanceOf(WhimPageError);
+    strict.close();
+  });
+
+  it('does not force fatal page errors or geometry changes', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), 'whim-capture-'));
+    cleanups.push(() => rm(outputDir, { recursive: true, force: true }));
+    const coordinator = new RequestCoordinator('session');
+    const backend = new FakeBackend(coordinator, {
+      renderError: true,
+      renderErrorFatal: true,
+    });
+    const session = new CaptureSession({ coordinator, backend, outputDir, settleMs: 0, force: true });
+    await session.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    await expect(session.captureRange(0, 0)).rejects.toBeInstanceOf(WhimPageError);
+    session.close();
+
+    const geometryCoordinator = new RequestCoordinator('geometry');
+    const geometryBackend = new FakeBackend(geometryCoordinator, {
+      renderedGeometry: { ...geometry, x: 11 },
+    });
+    const geometrySession = new CaptureSession({
+      coordinator: geometryCoordinator,
+      backend: geometryBackend,
+      outputDir,
+      settleMs: 0,
+    });
+    await geometrySession.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    await expect(geometrySession.captureRange(0, 0)).rejects.toThrow('geometry changed');
+    geometrySession.close();
+  });
+
+  it('times out capturePage with frame and request context', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), 'whim-capture-'));
+    cleanups.push(() => rm(outputDir, { recursive: true, force: true }));
+    const coordinator = new RequestCoordinator('session');
+    const backend = new FakeBackend(coordinator, {
+      capture: () => new Promise<Buffer>(() => undefined),
+    });
+    const session = new CaptureSession({
+      coordinator,
+      backend,
+      outputDir,
+      settleMs: 0,
+      captureTimeoutMs: 5,
+    });
+    await session.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' });
+    await expect(session.captureRange(0, 0)).rejects.toBeInstanceOf(WhimCaptureTimeoutError);
     session.close();
   });
 });

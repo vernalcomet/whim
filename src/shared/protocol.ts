@@ -29,6 +29,9 @@ export interface ContainerGeometry {
   height: number;
   viewportWidth: number;
   viewportHeight: number;
+  scrollX?: number;
+  scrollY?: number;
+  devicePixelRatio?: number;
 }
 
 export interface ReadyPayload {
@@ -48,6 +51,7 @@ export type AudioResponsePayload =
 
 export interface RenderedPayload {
   frame: number;
+  geometry?: ContainerGeometry;
 }
 
 export interface PageErrorPayload {
@@ -55,6 +59,8 @@ export interface PageErrorPayload {
   message: string;
   frame?: number;
   stack?: string;
+  /** Fatal errors are not suppressible by --force. */
+  fatal?: boolean;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

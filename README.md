@@ -10,7 +10,8 @@ This first implementation increment provides the TypeScript project skeleton and
 - `--help`, `--version`, and `--help-md`
 - page protocol types, request correlation, timeouts, and page-error handling
 - loopback-only static server with MIME, Range requests, and path traversal protection
-- capture-session frame synchronization, geometry validation, and original-frame PNG naming
+- capture-session frame synchronization, geometry-change detection, capture timeouts, and original-frame PNG naming
+- fatal versus forceable page errors, with `--force` never suppressing transport or I/O failures
 - audio base64 validation, temporary storage, and inclusive frame-range timing
 - Electron preload, same-origin iframe relay, and injectable page-side Whim client
 - output layout planning, original-frame PNG names, and overwrite checks

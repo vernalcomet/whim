@@ -51,6 +51,14 @@ describe('RequestCoordinator', () => {
     await expect(request.response).rejects.toBeInstanceOf(WhimPageError);
   });
 
+  it('allows only one outstanding request', async () => {
+    const coordinator = new RequestCoordinator('session');
+    const pending = coordinator.request('setup', {});
+    expect(() => coordinator.request('audio', {})).toThrow('Only one Whim request');
+    coordinator.cancel();
+    await expect(pending.response).rejects.toThrow('cancelled');
+  });
+
   it('times out and cancels pending requests', async () => {
     const coordinator = new RequestCoordinator('session');
     const request = coordinator.request('audio', {}, 5);

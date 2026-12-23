@@ -13,8 +13,11 @@ export class WhimTimeoutError extends Error {
   constructor(
     readonly stage: string,
     readonly requestId: string,
+    readonly frame?: number,
   ) {
-    super(`Timed out waiting for ${stage} response (${requestId}).`);
+    super(
+      `Timed out waiting for ${stage} response (${requestId})${frame === undefined ? '' : ` for frame ${frame}`}.`,
+    );
     this.name = 'WhimTimeoutError';
   }
 }
@@ -31,6 +34,7 @@ export class WhimPageError extends Error {
     message: string,
     readonly stage: string,
     readonly frame?: number,
+    readonly fatal = false,
   ) {
     super(message);
     this.name = 'WhimPageError';
@@ -69,6 +73,9 @@ export class RequestCoordinator {
     payload: unknown,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   ): RequestHandle<T> {
+    if (this.pending.size > 0) {
+      throw new WhimProtocolError('Only one Whim request may be pending at a time.');
+    }
     const requestId = randomUUID();
     let resolveResponse!: (payload: unknown) => void;
     let rejectResponse!: (error: Error) => void;
@@ -78,7 +85,11 @@ export class RequestCoordinator {
     });
     const timer = setTimeout(() => {
       this.pending.delete(requestId);
-      rejectResponse(new WhimTimeoutError(type, requestId));
+      const frame =
+        type === 'render' && isRecord(payload) && typeof payload.frame === 'number'
+          ? payload.frame
+          : undefined;
+      rejectResponse(new WhimTimeoutError(type, requestId, frame));
     }, timeoutMs);
     this.pending.set(requestId, {
       expectedType: RESPONSE_TYPES[type],
@@ -106,7 +117,9 @@ export class RequestCoordinator {
       const message = typeof payload.message === 'string' ? payload.message : 'Page error';
       const stage = typeof payload.stage === 'string' ? payload.stage : 'page';
       const frame = typeof payload.frame === 'number' ? payload.frame : undefined;
-      pending.reject(new WhimPageError(message, stage, frame));
+      pending.reject(
+        new WhimPageError(message, stage, frame, payload.fatal === true),
+      );
       return true;
     }
 
