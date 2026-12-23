@@ -1,10 +1,13 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   assertOutputWritable,
+  commitOutput,
   createOutputLayout,
+  createOutputStaging,
+  discardOutputStaging,
   OutputExistsError,
   sequenceFilePath,
 } from '../src/electron/output.js';
@@ -40,5 +43,38 @@ describe('output layout', () => {
     await writeFile(layout.path, 'old');
     await expect(assertOutputWritable(layout, false)).rejects.toBeInstanceOf(OutputExistsError);
     await expect(assertOutputWritable(layout, true)).resolves.toBeUndefined();
+  });
+
+  it('finalizes a staged file without replacing an existing output implicitly', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'whim-output-'));
+    cleanups.push(() => rm(cwd, { recursive: true, force: true }));
+    const layout = createOutputLayout(cwd, 'movie', 'mp4', 0, 1);
+    const staging = await createOutputStaging(cwd, layout);
+    try {
+      await writeFile(staging.payloadPath, 'new');
+      await expect(commitOutput(staging, false)).resolves.toBeUndefined();
+      await expect(readFile(layout.path, 'utf8')).resolves.toBe('new');
+    } finally {
+      await discardOutputStaging(staging);
+    }
+  });
+
+  it('replaces a complete PNG sequence only with overwrite', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'whim-output-'));
+    cleanups.push(() => rm(cwd, { recursive: true, force: true }));
+    const layout = createOutputLayout(cwd, 'frames', 'png', 30, 31);
+    await mkdir(layout.path, { recursive: true });
+    await writeFile(join(layout.path, 'stale.txt'), 'old');
+    const staging = await createOutputStaging(cwd, layout);
+    try {
+      await writeFile(join(staging.payloadPath, '0030.png'), 'new');
+      await expect(commitOutput(staging, false)).rejects.toBeInstanceOf(OutputExistsError);
+      await expect(readFile(join(layout.path, 'stale.txt'), 'utf8')).resolves.toBe('old');
+      await expect(commitOutput(staging, true)).resolves.toBeUndefined();
+      await expect(readFile(join(layout.path, '0030.png'), 'utf8')).resolves.toBe('new');
+      await expect(readdir(layout.path)).resolves.toEqual(['0030.png']);
+    } finally {
+      await discardOutputStaging(staging);
+    }
   });
 });

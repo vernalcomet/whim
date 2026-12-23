@@ -15,6 +15,8 @@ This first implementation increment provides the TypeScript project skeleton and
 - Electron preload, same-origin iframe relay, and injectable page-side Whim client
 - output layout planning, original-frame PNG names, and overwrite checks
 - FFmpeg video command construction for black compositing, alpha codecs, and audio trimming
+- private staging directories and atomic output replacement with rollback protection
+- managed `ffprobe` integration and PNG header validation
 - unit and integration tests for these foundations
 
 The full Electron capture pipeline and FFmpeg execution are not implemented yet. A window-layout prototype is available:
