@@ -10,6 +10,7 @@ export interface ProbeStream {
   avg_frame_rate?: string;
   r_frame_rate?: string;
   nb_frames?: string;
+  nb_read_frames?: string;
   duration?: string;
   sample_rate?: string;
   channels?: number;
@@ -45,6 +46,7 @@ export async function probeMedia(
       'error',
       '-show_streams',
       '-show_format',
+      '-count_frames',
       '-of',
       'json',
       mediaPath,

@@ -51,7 +51,33 @@ function audioCodecArgs(format: VideoFormat): readonly string[] {
   return ['-c:a', 'pcm_s16le'];
 }
 
+function assertVideoDimensions(options: VideoEncodeOptions): void {
+  if (
+    !Number.isInteger(options.width) ||
+    !Number.isInteger(options.height) ||
+    options.width <= 0 ||
+    options.height <= 0
+  ) {
+    throw new FfmpegEncodeError('Video dimensions must be positive integers.');
+  }
+  if (
+    (options.format === 'mp4' || options.format === 'webm') &&
+    (options.width % 2 !== 0 || options.height % 2 !== 0)
+  ) {
+    throw new FfmpegEncodeError(
+      `${options.format} with yuv420p requires even width and height; refusing to resize or pad.`,
+    );
+  }
+}
+
 export function buildVideoEncodeArgs(options: VideoEncodeOptions): string[] {
+  assertVideoDimensions(options);
+  if (!Number.isFinite(options.frameRate) || options.frameRate <= 0) {
+    throw new FfmpegEncodeError('Frame rate must be positive.');
+  }
+  if (!Number.isSafeInteger(options.frameCount) || options.frameCount <= 0) {
+    throw new FfmpegEncodeError('Frame count must be a positive integer.');
+  }
   const alpha = options.format === 'alpha-webm' || options.format === 'alpha-mov';
   const args: string[] = ['-hide_banner', '-loglevel', 'error', options.overwrite ? '-y' : '-n'];
   let videoInputIndex = 0;
@@ -102,6 +128,46 @@ export function buildVideoEncodeArgs(options: VideoEncodeOptions): string[] {
     options.outputPath,
   );
   return args;
+}
+
+export interface PngEncodeOptions {
+  inputPath: string;
+  outputPath: string;
+  width: number;
+  height: number;
+}
+
+/** Composite one captured RGBA PNG over pure black for non-alpha PNG output. */
+export function buildPngEncodeArgs(options: PngEncodeOptions): string[] {
+  if (
+    !Number.isInteger(options.width) ||
+    !Number.isInteger(options.height) ||
+    options.width <= 0 ||
+    options.height <= 0
+  ) {
+    throw new FfmpegEncodeError('PNG dimensions must be positive integers.');
+  }
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-n',
+    '-f',
+    'lavfi',
+    '-i',
+    `color=c=0x000000:s=${options.width}x${options.height}:r=1`,
+    '-i',
+    options.inputPath,
+    '-filter_complex',
+    '[0:v][1:v]overlay=shortest=1,format=rgb24[v]',
+    '-map',
+    '[v]',
+    '-frames:v',
+    '1',
+    '-update',
+    '1',
+    options.outputPath,
+  ];
 }
 
 export async function runFfmpeg(

@@ -18,9 +18,11 @@ This first implementation increment provides the TypeScript project skeleton and
 - FFmpeg video command construction for black compositing, alpha codecs, and audio trimming
 - private staging directories and atomic output replacement with rollback protection
 - managed `ffprobe` integration and PNG header validation
+- capture/audio/encode/verify/finalize job orchestration with atomic outputs
+- alpha formats stay disabled until real macOS alpha capture is verified
 - unit and integration tests for these foundations
 
-The full Electron capture pipeline and FFmpeg execution are not implemented yet. A window-layout prototype is available:
+The Electron helper and CLI launcher are not connected to the job orchestration yet. A window-layout prototype is available:
 
 ```sh
 npm run prototype
