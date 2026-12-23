@@ -50,6 +50,12 @@ async function runPrototype(): Promise<void> {
     stayAwake: true,
   });
   const outputPath = join(tmpdir(), 'whim-window-prototype.png');
+  console.log('Prototype image metrics', {
+    size: image.getSize(),
+    scaleFactors: image.getScaleFactors(),
+    zoomFactor: captureView.webContents.getZoomFactor(),
+    devicePixelRatio: await captureView.webContents.executeJavaScript('window.devicePixelRatio'),
+  });
   await writeFile(outputPath, image.toPNG({ scaleFactor: 1 }));
   console.log(`Whim prototype capture: ${outputPath}`);
   console.log('The window remains open for visual inspection. Close it to exit.');

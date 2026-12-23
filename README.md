@@ -28,7 +28,7 @@ The Electron helper and CLI launcher are not connected to the job orchestration 
 npm run prototype
 ```
 
-The prototype places an animated capture view below an opaque progress view in one native `BaseWindow`, then captures only the lower `WebContents`. It writes `whim-window-prototype.png` to the system temporary directory. Visual separation and clipped-view rendering still require macOS validation.
+The prototype places an animated capture view below an opaque progress view in one native `BaseWindow`, then captures only the lower `WebContents`. It writes `whim-window-prototype.png` to the system temporary directory. On the current macOS/Electron prototype, the captured image excludes the progress UI; a 640×360 capture rectangle at device pixel ratio 2 produced a 1280×720 PNG. The job validates either CSS-sized or device-sized captures and never resizes them implicitly.
 
 The FFmpeg source manager resolves binaries only from Whim's managed official-source build directory. It downloads the official release archive and signing key, verifies the signature, and builds `ffmpeg` and `ffprobe`. Required development libraries such as libx264, libvpx, and libopus must be available; build failures never fall back to Homebrew or system FFmpeg.
 

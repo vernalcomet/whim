@@ -54,6 +54,8 @@ export interface EncodeJobDependencies {
 export interface EncodeJobResult {
   outputPath: string;
   geometry: ContainerGeometry;
+  outputWidth: number;
+  outputHeight: number;
   frameCount: number;
   warnings: readonly string[];
 }
@@ -73,10 +75,12 @@ async function validateCapturedFrames(
   startFrame: number,
   expectedCount: number,
   geometry: ContainerGeometry,
-): Promise<void> {
+): Promise<{ width: number; height: number }> {
   if (files.length !== expectedCount) {
     throw new Error('Capture returned an unexpected number of frames.');
   }
+  let dimensions: { width: number; height: number } | undefined;
+  const devicePixelRatio = geometry.devicePixelRatio ?? 1;
   for (let index = 0; index < files.length; index += 1) {
     const frame = startFrame + index;
     const file = files[index];
@@ -84,12 +88,25 @@ async function validateCapturedFrames(
       throw new Error(`Captured frame ${frame} has an unexpected file name.`);
     }
     const header = readPngHeader(await readFile(file));
-    if (header.width !== geometry.width || header.height !== geometry.height) {
+    if (dimensions && (header.width !== dimensions.width || header.height !== dimensions.height)) {
+      throw new Error(`Captured frame ${frame} changed dimensions during the job.`);
+    }
+    const cssWidth = geometry.width;
+    const cssHeight = geometry.height;
+    const deviceWidth = Math.round(cssWidth * devicePixelRatio);
+    const deviceHeight = Math.round(cssHeight * devicePixelRatio);
+    const matchesCss = header.width === cssWidth && header.height === cssHeight;
+    const matchesDevice =
+      header.width === deviceWidth && header.height === deviceHeight;
+    if (!matchesCss && !matchesDevice) {
       throw new Error(
-        `Captured frame ${frame} is ${header.width}x${header.height}, expected ${geometry.width}x${geometry.height}. Check Retina scale handling.`,
+        `Captured frame ${frame} is ${header.width}x${header.height}; expected ${cssWidth}x${cssHeight} CSS pixels or ${deviceWidth}x${deviceHeight} device pixels. No resizing was performed.`,
       );
     }
+    dimensions = { width: header.width, height: header.height };
   }
+  if (!dimensions) throw new Error('Capture returned no frames.');
+  return dimensions;
 }
 
 async function writePngOutputs(
@@ -97,7 +114,7 @@ async function writePngOutputs(
   staging: OutputStaging,
   files: readonly string[],
   format: 'png' | 'alpha-png',
-  geometry: ContainerGeometry,
+  dimensions: { width: number; height: number },
   ffmpegPaths: ManagedFfmpegPaths,
   run: CommandRunner,
 ): Promise<void> {
@@ -119,14 +136,14 @@ async function writePngOutputs(
         buildPngEncodeArgs({
           inputPath,
           outputPath: destination,
-          width: geometry.width,
-          height: geometry.height,
+          width: dimensions.width,
+          height: dimensions.height,
         }),
         run,
       );
     }
     const outputHeader = readPngHeader(await readFile(destination));
-    if (outputHeader.width !== geometry.width || outputHeader.height !== geometry.height) {
+    if (outputHeader.width !== dimensions.width || outputHeader.height !== dimensions.height) {
       throw new Error(`Encoded PNG has unexpected dimensions for frame ${index}.`);
     }
     if (format === 'png' && outputHeader.hasAlpha) {
@@ -207,7 +224,12 @@ export async function executeEncodeJob(
     progress({ stage: 'capture', current: 0, total: expectedCount });
     const captured = await capture.captureRange(options.startFrame, options.endFrame);
     progress({ stage: 'capture', current: expectedCount, total: expectedCount });
-    await validateCapturedFrames(captured.files, options.startFrame, expectedCount, geometry);
+    const dimensions = await validateCapturedFrames(
+      captured.files,
+      options.startFrame,
+      expectedCount,
+      geometry,
+    );
 
     if (options.format === 'png' || options.format === 'alpha-png') {
       await writePngOutputs(
@@ -215,7 +237,7 @@ export async function executeEncodeJob(
         staging,
         captured.files,
         options.format,
-        geometry,
+        dimensions,
         dependencies.ffmpegPaths,
         dependencies.run,
       );
@@ -236,8 +258,8 @@ export async function executeEncodeJob(
           startFrame: options.startFrame,
           frameCount: expectedCount,
           frameRate: options.frameRate,
-          width: geometry.width,
-          height: geometry.height,
+          width: dimensions.width,
+          height: dimensions.height,
           format: options.format as VideoFormat,
           outputPath,
           overwrite: false,
@@ -250,8 +272,8 @@ export async function executeEncodeJob(
       progress({ stage: 'verify' });
       const outputProbe = await probeMedia(dependencies.ffmpegPaths, outputPath, dependencies.run);
       verifyVideoProbe(outputProbe, {
-        width: geometry.width,
-        height: geometry.height,
+        width: dimensions.width,
+        height: dimensions.height,
         frameRate: options.frameRate,
         frameCount: expectedCount,
         duration: timing.duration,
@@ -264,6 +286,8 @@ export async function executeEncodeJob(
     return {
       outputPath: layout.path,
       geometry,
+      outputWidth: dimensions.width,
+      outputHeight: dimensions.height,
       frameCount: expectedCount,
       warnings,
     };
