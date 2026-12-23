@@ -13,6 +13,11 @@ import {
 } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import {
+  cancelledError,
+  isWhimCancelledError,
+  throwIfCancelled,
+} from '../shared/cancellation.js';
 import { withHomebrewBuildTools } from './environment.js';
 import { verifyFfmpegSignature } from './signature.js';
 import {
@@ -47,6 +52,7 @@ export interface CommandResult {
 export interface CommandOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
 }
 
 export type CommandRunner = (
@@ -77,8 +83,11 @@ interface BuildMarker {
   configureArgs: readonly string[];
 }
 
-export const runCommand: CommandRunner = (command, args, options) =>
-  new Promise((resolve, reject) => {
+export const runCommand: CommandRunner = (command, args, options) => {
+  const signal = options?.signal;
+  if (signal?.aborted) return Promise.reject(cancelledError(signal));
+
+  return new Promise((resolve, reject) => {
     const child = spawn(command, [...args], {
       cwd: options?.cwd,
       env: options?.env ?? process.env,
@@ -87,6 +96,31 @@ export const runCommand: CommandRunner = (command, args, options) =>
     });
     let stdout = '';
     let stderr = '';
+    let settled = false;
+    let aborted = false;
+    let killTimer: NodeJS.Timeout | undefined;
+
+    const onAbort = (): void => {
+      if (settled || aborted) return;
+      aborted = true;
+      child.kill('SIGTERM');
+      // FFmpeg can be busy flushing an output. Escalate only if it does not
+      // exit after SIGTERM, and wait for close before removing its work files.
+      killTimer = setTimeout(() => {
+        if (!settled) child.kill('SIGKILL');
+      }, 1000);
+    };
+    const cleanup = (): void => {
+      signal?.removeEventListener('abort', onAbort);
+      if (killTimer) clearTimeout(killTimer);
+    };
+    const finish = (callback: () => void): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      callback();
+    };
+
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
@@ -95,11 +129,24 @@ export const runCommand: CommandRunner = (command, args, options) =>
     child.stderr.on('data', (chunk: string) => {
       if (stderr.length < 1024 * 1024) stderr += chunk;
     });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      resolve({ code: code ?? 1, stdout, stderr });
+    child.on('error', (error) => {
+      finish(() => {
+        if (aborted) reject(cancelledError(signal!));
+        else reject(error);
+      });
     });
+    child.on('close', (code) => {
+      finish(() => {
+        if (aborted) reject(cancelledError(signal!));
+        else resolve({ code: code ?? 1, stdout, stderr });
+      });
+    });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    // Cover an abort that happened between the initial check and listener
+    // registration (for example, from a synchronous caller).
+    if (signal?.aborted) onAbort();
   });
+};
 
 async function pathExists(path: string): Promise<boolean> {
   try {
@@ -117,11 +164,18 @@ async function runChecked(
   description: string,
   cwd?: string,
   env?: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ): Promise<CommandResult> {
   let result: CommandResult;
   try {
-    result = await run(command, args, { cwd, ...(env ? { env } : {}) });
+    throwIfCancelled(signal);
+    result = await run(command, args, {
+      cwd,
+      ...(env ? { env } : {}),
+      ...(signal ? { signal } : {}),
+    });
   } catch (error) {
+    if (isWhimCancelledError(error)) throw error;
     throw new FfmpegBuildError(`${description} could not be started: ${String(error)}`, {
       cause: error,
     });
@@ -139,16 +193,19 @@ async function downloadOfficialFile(
   url: string,
   destination: string,
   fetchImpl: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<string> {
   const parsed = new URL(url);
+  throwIfCancelled(signal);
   if (parsed.origin !== FFMPEG_OFFICIAL_ORIGIN) {
     throw new FfmpegBuildError(`Refusing non-official FFmpeg URL: ${url}`);
   }
 
   let response: Response;
   try {
-    response = await fetchImpl(parsed);
+    response = signal ? await fetchImpl(parsed, { signal }) : await fetchImpl(parsed);
   } catch (error) {
+    if (isWhimCancelledError(error)) throw error;
     throw new FfmpegBuildError(`Could not download ${url}: ${String(error)}`, {
       cause: error,
     });
@@ -168,6 +225,7 @@ async function downloadOfficialFile(
   }
 
   const data = Buffer.from(await response.arrayBuffer());
+  throwIfCancelled(signal);
   if (data.byteLength > MAX_DOWNLOAD_BYTES) {
     throw new FfmpegBuildError(`FFmpeg download is too large: ${url}`);
   }
@@ -210,8 +268,10 @@ export class FfmpegSourceManager {
     this.configureArgs = options.configureArgs ?? DEFAULT_FFMPEG_CONFIGURE_ARGS;
   }
 
-  async ensureBuilt(): Promise<ManagedFfmpegPaths> {
+  async ensureBuilt(signal?: AbortSignal): Promise<ManagedFfmpegPaths> {
+    throwIfCancelled(signal);
     if (await isUsableBuild(this.paths, this.version)) {
+      throwIfCancelled(signal);
       assertManagedFfmpegBinary(this.paths.ffmpegPath, this.paths);
       assertManagedFfmpegBinary(this.paths.ffprobePath, this.paths);
       return this.paths;
@@ -232,9 +292,16 @@ export class FfmpegSourceManager {
         ffmpegArchiveUrl(this.version),
         archivePath,
         this.fetchImpl,
+        signal,
       );
-      await downloadOfficialFile(ffmpegSignatureUrl(this.version), signaturePath, this.fetchImpl);
-      await downloadOfficialFile(FFMPEG_PUBLIC_KEY_URL, keyPath, this.fetchImpl);
+      await downloadOfficialFile(
+        ffmpegSignatureUrl(this.version),
+        signaturePath,
+        this.fetchImpl,
+        signal,
+      );
+      await downloadOfficialFile(FFMPEG_PUBLIC_KEY_URL, keyPath, this.fetchImpl, signal);
+      throwIfCancelled(signal);
       await verifyFfmpegSignature({ archivePath, signaturePath, keyPath });
 
       const extractDir = join(workDir, 'extract');
@@ -244,6 +311,9 @@ export class FfmpegSourceManager {
         'tar',
         ['-xzf', archivePath, '-C', extractDir],
         'Extracting the official FFmpeg source archive',
+        undefined,
+        undefined,
+        signal,
       );
       const sourceDir = join(extractDir, `ffmpeg-${this.version}`);
       if (!(await pathExists(sourceDir))) {
@@ -257,6 +327,7 @@ export class FfmpegSourceManager {
         'Configuring FFmpeg with required codecs (libx264, libvpx, and libopus development libraries are required; no system FFmpeg fallback)',
         sourceDir,
         this.env,
+        signal,
       );
       await runChecked(
         this.run,
@@ -265,8 +336,10 @@ export class FfmpegSourceManager {
         'Building FFmpeg and ffprobe from the official source',
         sourceDir,
         this.env,
+        signal,
       );
 
+      throwIfCancelled(signal);
       const stagingBinDir = join(stagingRoot, 'bin');
       await mkdir(stagingBinDir, { recursive: true });
       const stagingFfmpeg = join(stagingBinDir, 'ffmpeg');
@@ -292,6 +365,7 @@ export class FfmpegSourceManager {
       // The source tree is no longer needed after the binaries have been copied.
       await rm(workDir, { recursive: true, force: true });
 
+      throwIfCancelled(signal);
       if (await pathExists(this.paths.rootDir)) {
         backupRoot = join(this.cacheRoot, `.backup-${this.version}-${randomUUID()}`);
         await rename(this.paths.rootDir, backupRoot);
@@ -306,6 +380,7 @@ export class FfmpegSourceManager {
 
       assertManagedFfmpegBinary(this.paths.ffmpegPath, this.paths);
       assertManagedFfmpegBinary(this.paths.ffprobePath, this.paths);
+      throwIfCancelled(signal);
       return this.paths;
     } finally {
       await rm(stagingRoot, { recursive: true, force: true });

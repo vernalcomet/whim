@@ -1,3 +1,7 @@
+import {
+  isWhimCancelledError,
+  throwIfCancelled,
+} from '../shared/cancellation.js';
 import type { CommandRunner } from './manager.js';
 import { assertManagedFfmpegBinary, type ManagedFfmpegPaths } from './source.js';
 
@@ -37,11 +41,13 @@ export async function probeMedia(
   paths: ManagedFfmpegPaths,
   mediaPath: string,
   run: CommandRunner,
+  signal?: AbortSignal,
 ): Promise<ProbeResult> {
   assertManagedFfmpegBinary(paths.ffprobePath, paths);
   let result;
   try {
-    result = await run(paths.ffprobePath, [
+    throwIfCancelled(signal);
+    const args = [
       '-v',
       'error',
       '-show_streams',
@@ -50,8 +56,13 @@ export async function probeMedia(
       '-of',
       'json',
       mediaPath,
-    ]);
+    ];
+    result = signal
+      ? await run(paths.ffprobePath, args, { signal })
+      : await run(paths.ffprobePath, args);
+    throwIfCancelled(signal);
   } catch (error) {
+    if (isWhimCancelledError(error)) throw error;
     throw new FfmpegProbeError(`Could not start managed ffprobe: ${String(error)}`);
   }
   if (result.code !== 0) {

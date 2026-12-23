@@ -1,4 +1,5 @@
 import type { OutputFormat } from '../cli/args.js';
+import { throwIfCancelled } from '../shared/cancellation.js';
 import { assertManagedFfmpegBinary, type ManagedFfmpegPaths } from './source.js';
 import type { CommandRunner } from './manager.js';
 
@@ -174,9 +175,14 @@ export async function runFfmpeg(
   paths: ManagedFfmpegPaths,
   args: readonly string[],
   run: CommandRunner,
+  signal?: AbortSignal,
 ): Promise<void> {
   assertManagedFfmpegBinary(paths.ffmpegPath, paths);
-  const result = await run(paths.ffmpegPath, args);
+  throwIfCancelled(signal);
+  const result = signal
+    ? await run(paths.ffmpegPath, args, { signal })
+    : await run(paths.ffmpegPath, args);
+  throwIfCancelled(signal);
   if (result.code !== 0) {
     throw new FfmpegEncodeError(
       `FFmpeg failed with exit code ${result.code}.${result.stderr ? `\n${result.stderr}` : ''}`,

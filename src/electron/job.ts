@@ -2,6 +2,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { EncodeOptions } from '../cli/args.js';
+import { throwIfCancelled } from '../shared/cancellation.js';
 import { frameCount, frameFileName } from '../shared/frames.js';
 import { readPngHeader } from '../shared/png.js';
 import type { ContainerGeometry } from '../shared/protocol.js';
@@ -47,6 +48,8 @@ export interface EncodeJobDependencies {
   workDir?: string;
   /** Alpha remains disabled until real macOS capture verification succeeds. */
   alphaSupport?: AlphaSupport;
+  /** Abort active media commands and stop before the next job stage. */
+  signal?: AbortSignal;
   onProgress?: (progress: EncodeProgress) => void;
   onWarning?: (warning: string) => void;
 }
@@ -117,8 +120,10 @@ async function writePngOutputs(
   dimensions: { width: number; height: number },
   ffmpegPaths: ManagedFfmpegPaths,
   run: CommandRunner,
+  signal?: AbortSignal,
 ): Promise<void> {
   for (let index = 0; index < files.length; index += 1) {
+    throwIfCancelled(signal);
     const inputPath = files[index];
     const destination =
       layout.kind === 'sequence'
@@ -140,6 +145,7 @@ async function writePngOutputs(
           height: dimensions.height,
         }),
         run,
+        signal,
       );
     }
     const outputHeader = readPngHeader(await readFile(destination));
@@ -170,6 +176,8 @@ export async function executeEncodeJob(
   dependencies: EncodeJobDependencies,
 ): Promise<EncodeJobResult> {
   const absoluteCwd = resolve(cwd);
+  const signal = dependencies.signal;
+  throwIfCancelled(signal);
   const layout = createOutputLayout(
     absoluteCwd,
     options.name,
@@ -199,6 +207,7 @@ export async function executeEncodeJob(
   let capture: CaptureSession | undefined;
 
   try {
+    throwIfCancelled(signal);
     staging = await createOutputStaging(absoluteCwd, layout);
     capture = dependencies.createCaptureSession({
       outputDir: framesDir,
@@ -208,6 +217,7 @@ export async function executeEncodeJob(
     });
 
     progress({ stage: 'setup' });
+    throwIfCancelled(signal);
     const geometry = await capture.initialize({
       frameRate: options.frameRate,
       startFrame: options.startFrame,
@@ -215,6 +225,7 @@ export async function executeEncodeJob(
       containerId: options.containerId,
     });
     progress({ stage: 'audio' });
+    throwIfCancelled(signal);
     const audio = await capture.getAudio();
     const isPng = options.format === 'png' || options.format === 'alpha-png';
     if (isPng && audio) {
@@ -222,7 +233,9 @@ export async function executeEncodeJob(
     }
 
     progress({ stage: 'capture', current: 0, total: expectedCount });
+    throwIfCancelled(signal);
     const captured = await capture.captureRange(options.startFrame, options.endFrame);
+    throwIfCancelled(signal);
     progress({ stage: 'capture', current: expectedCount, total: expectedCount });
     const dimensions = await validateCapturedFrames(
       captured.files,
@@ -240,15 +253,22 @@ export async function executeEncodeJob(
         dimensions,
         dependencies.ffmpegPaths,
         dependencies.run,
+        signal,
       );
     } else {
       if (audio) {
-        const audioProbe = await probeMedia(dependencies.ffmpegPaths, audio.path, dependencies.run);
+        const audioProbe = await probeMedia(
+          dependencies.ffmpegPaths,
+          audio.path,
+          dependencies.run,
+          signal,
+        );
         if (audioStreams(audioProbe).length !== 1) {
           throw new Error('The returned audio must contain exactly one audio stream.');
         }
       }
       const timing = getAudioTiming(options.startFrame, options.endFrame, options.frameRate);
+      throwIfCancelled(signal);
       progress({ stage: 'encode' });
       const outputPath = staging.payloadPath;
       await runFfmpeg(
@@ -268,9 +288,15 @@ export async function executeEncodeJob(
           duration: timing.duration,
         }),
         dependencies.run,
+        signal,
       );
       progress({ stage: 'verify' });
-      const outputProbe = await probeMedia(dependencies.ffmpegPaths, outputPath, dependencies.run);
+      const outputProbe = await probeMedia(
+        dependencies.ffmpegPaths,
+        outputPath,
+        dependencies.run,
+        signal,
+      );
       verifyVideoProbe(outputProbe, {
         width: dimensions.width,
         height: dimensions.height,
@@ -282,6 +308,7 @@ export async function executeEncodeJob(
     }
 
     progress({ stage: 'finalize' });
+    throwIfCancelled(signal);
     await commitOutput(staging, options.overwrite);
     return {
       outputPath: layout.path,

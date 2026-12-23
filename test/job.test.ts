@@ -9,6 +9,7 @@ import { executeEncodeJob } from '../src/electron/job.js';
 import { RequestCoordinator } from '../src/electron/request.js';
 import type { CommandRunner } from '../src/ffmpeg/manager.js';
 import { createManagedFfmpegPaths } from '../src/ffmpeg/source.js';
+import { WhimCancelledError } from '../src/shared/cancellation.js';
 import { PAGE_SOURCE, PROTOCOL_VERSION, type WhimMessage } from '../src/shared/protocol.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -205,6 +206,41 @@ describe('encode job', () => {
     expect(encode?.args).toContain('1');
     expect(calls.some((call) => call.command.endsWith('/ffprobe'))).toBe(true);
     await expect(readFile(result.outputPath, 'utf8')).resolves.toBe('video');
+  });
+
+  it('forwards the job abort signal to media commands', async () => {
+    const { cwd, dependencies } = await fixture();
+    const controller = new AbortController();
+    const signals: Array<AbortSignal | undefined> = [];
+    const run: CommandRunner = async (command, args, options) => {
+      signals.push(options?.signal);
+      return dependencies.run(command, args, options);
+    };
+    await executeEncodeJob(jobOptions({ format: 'mp4', name: 'movie' }), cwd, {
+      ...dependencies,
+      run,
+      signal: controller.signal,
+    });
+    expect(signals).toContain(controller.signal);
+  });
+
+  it('stops before capture when the job is already cancelled', async () => {
+    const { cwd, calls, dependencies } = await fixture();
+    const controller = new AbortController();
+    controller.abort(new Error('stop'));
+    let created = false;
+    await expect(
+      executeEncodeJob(jobOptions(), cwd, {
+        ...dependencies,
+        signal: controller.signal,
+        createCaptureSession: (options) => {
+          created = true;
+          return dependencies.createCaptureSession(options);
+        },
+      }),
+    ).rejects.toBeInstanceOf(WhimCancelledError);
+    expect(created).toBe(false);
+    expect(calls).toHaveLength(0);
   });
 
   it('does not start capture when the destination already exists', async () => {

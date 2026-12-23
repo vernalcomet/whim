@@ -86,6 +86,7 @@ async function runJob(config: WhimJobConfig): Promise<void> {
   let progressView: WebContentsView | undefined;
   let backend: ElectronCaptureBackend | undefined;
   const coordinator = new RequestCoordinator();
+  const abortController = new AbortController();
   let closeRequested = false;
   let cleaningUp = false;
   let jobStarted = false;
@@ -94,6 +95,7 @@ async function runJob(config: WhimJobConfig): Promise<void> {
     if (cleaningUp) return;
     closeRequested = true;
     const error = new Error('The Whim window was closed.');
+    abortController.abort(error);
     backend?.fail(error);
     coordinator.cancel(error);
   };
@@ -113,6 +115,7 @@ async function runJob(config: WhimJobConfig): Promise<void> {
   const cleanup = async (): Promise<void> => {
     if (cleaningUp) return;
     cleaningUp = true;
+    abortController.abort(new Error('Whim job cleanup.'));
     process.removeListener('SIGINT', onSigint);
     process.removeListener('SIGTERM', onSigterm);
     backend?.close();
@@ -185,12 +188,13 @@ async function runJob(config: WhimJobConfig): Promise<void> {
     ]);
     updateProgress({ stage: 'ffmpeg' });
 
-    const ffmpegPaths = await new FfmpegSourceManager().ensureBuilt();
+    const ffmpegPaths = await new FfmpegSourceManager().ensureBuilt(abortController.signal);
     jobStarted = true;
     const result = await executeEncodeJob(config.options, config.cwd, {
       ffmpegPaths,
       run: runCommand,
       alphaSupport: 'unknown',
+      signal: abortController.signal,
       onProgress: updateProgress,
       onWarning: (warning) => console.warn(`[whim] ${warning}`),
       createCaptureSession: (options) =>
