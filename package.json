@@ -1,0 +1,22 @@
+{
+  "name": "whim",
+  "version": "0.1.0",
+  "description": "macOS web-based video encoder CLI",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "whim": "dist/cli/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "dev": "tsx src/cli/main.ts"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
