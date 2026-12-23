@@ -10,6 +10,8 @@ This first implementation increment provides the TypeScript project skeleton and
 - `--help`, `--version`, and `--help-md`
 - page protocol types, request correlation, timeouts, and page-error handling
 - loopback-only static server with MIME, Range requests, and path traversal protection
+- capture-session frame synchronization, geometry validation, and original-frame PNG naming
+- audio base64 validation, temporary storage, and inclusive frame-range timing
 - unit and integration tests for these foundations
 
 The full Electron capture pipeline and FFmpeg execution are not implemented yet. A window-layout prototype is available:
