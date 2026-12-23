@@ -13,6 +13,8 @@ This first implementation increment provides the TypeScript project skeleton and
 - capture-session frame synchronization, geometry validation, and original-frame PNG naming
 - audio base64 validation, temporary storage, and inclusive frame-range timing
 - Electron preload, same-origin iframe relay, and injectable page-side Whim client
+- output layout planning, original-frame PNG names, and overwrite checks
+- FFmpeg video command construction for black compositing, alpha codecs, and audio trimming
 - unit and integration tests for these foundations
 
 The full Electron capture pipeline and FFmpeg execution are not implemented yet. A window-layout prototype is available:
