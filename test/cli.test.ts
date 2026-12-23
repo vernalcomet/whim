@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CliUsageError, parseArgs } from '../src/cli/args.js';
 import { runCli, type CliIo } from '../src/cli/index.js';
+import { CliExitError } from '../src/cli/exit.js';
 
 function memoryIo(cwd = process.cwd()): CliIo & { out: string; err: string } {
   const state = { out: '', err: '' };
@@ -117,6 +118,18 @@ describe('runCli', () => {
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
+  });
+
+  it('preserves the interrupt exit code', async () => {
+    const io = memoryIo();
+    await expect(
+      runCli(['-e', '0', '1'], io, {
+        encode: async () => {
+          throw new CliExitError(130);
+        },
+      }),
+    ).resolves.toBe(130);
+    expect(io.err).toBe('');
   });
 
   it('passes validated options to the encode executor', async () => {

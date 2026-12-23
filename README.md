@@ -22,7 +22,7 @@ This first implementation increment provides the TypeScript project skeleton and
 - alpha formats stay disabled until real macOS alpha capture is verified
 - unit and integration tests for these foundations
 
-The Electron helper and CLI launcher are not connected to the job orchestration yet. A window-layout prototype is available:
+The Node CLI now launches the Electron helper, which connects the local server, page bridge, capture session, managed FFmpeg build, verification, and atomic output job. A window-layout prototype is also available:
 
 ```sh
 npm run prototype
@@ -30,7 +30,7 @@ npm run prototype
 
 The prototype places an animated capture view below an opaque progress view in one native `BaseWindow`, then captures only the lower `WebContents`. It writes `whim-window-prototype.png` to the system temporary directory. On the current macOS/Electron prototype, the captured image excludes the progress UI; a 640×360 capture rectangle at device pixel ratio 2 produced a 1280×720 PNG. The job validates either CSS-sized or device-sized captures and never resizes them implicitly.
 
-The FFmpeg source manager resolves binaries only from Whim's managed official-source build directory. It downloads the official release archive and signing key, verifies the signature, and builds `ffmpeg` and `ffprobe`. Required development libraries such as libx264, libvpx, and libopus must be available; build failures never fall back to Homebrew or system FFmpeg.
+The FFmpeg source manager resolves binaries only from Whim's managed official-source build directory. It downloads the official release archive and signing key, verifies the signature with OpenPGP.js (no `gpg` executable is required), and builds `ffmpeg` and `ffprobe`. Required development libraries such as libx264, libvpx, and libopus must be available; build failures never fall back to Homebrew or system FFmpeg. The current macOS build attempt stops at the missing Opus development library, as required by the design.
 
 ## Development
 

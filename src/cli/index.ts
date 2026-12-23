@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { CliUsageError, parseArgs, type EncodeOptions } from './args.js';
 import { HELP_TEXT, renderHelpMarkdown } from './help.js';
 import { VERSION } from '../version.js';
+import { CliExitError } from './exit.js';
 
 export interface TextWriter {
   write(text: string): unknown;
@@ -19,10 +20,6 @@ export type EncodeExecutor = (options: EncodeOptions, io: CliIo) => Promise<void
 export interface CliDependencies {
   encode?: EncodeExecutor;
 }
-
-const notImplementedEncode: EncodeExecutor = async () => {
-  throw new Error('Encode execution is not implemented in this increment.');
-};
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -64,7 +61,11 @@ export async function runCli(
         return 0;
       }
       case 'encode':
-        await (dependencies.encode ?? notImplementedEncode)(parsed.options, io);
+        if (dependencies.encode) await dependencies.encode(parsed.options, io);
+        else {
+          const { encodeWithElectron } = await import('./encode.js');
+          await encodeWithElectron(parsed.options, io);
+        }
         return 0;
     }
   } catch (error) {
@@ -73,6 +74,7 @@ export async function runCli(
       io.stderr.write('Run "whim --help" for usage.\n');
       return 2;
     }
+    if (error instanceof CliExitError) return error.exitCode;
     io.stderr.write(`Error: ${errorMessage(error)}\n`);
     return 1;
   }

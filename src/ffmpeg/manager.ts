@@ -13,10 +13,10 @@ import {
 } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { verifyFfmpegSignature } from './signature.js';
 import {
   DEFAULT_FFMPEG_VERSION,
   FFMPEG_OFFICIAL_ORIGIN,
-  FFMPEG_PUBLIC_KEY_FINGERPRINT,
   FFMPEG_PUBLIC_KEY_URL,
   assertFfmpegVersion,
   assertManagedFfmpegBinary,
@@ -58,7 +58,6 @@ export interface FfmpegSourceManagerOptions {
   version?: string;
   fetch?: typeof fetch;
   run?: CommandRunner;
-  gpgPath?: string;
   configureArgs?: readonly string[];
 }
 
@@ -75,7 +74,7 @@ interface BuildMarker {
   configureArgs: readonly string[];
 }
 
-const defaultRun: CommandRunner = (command, args, options) =>
+export const runCommand: CommandRunner = (command, args, options) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, [...args], {
       cwd: options?.cwd,
@@ -172,48 +171,6 @@ async function downloadOfficialFile(
   return createHash('sha256').update(data).digest('hex');
 }
 
-async function verifyOfficialSignature(
-  workDir: string,
-  archivePath: string,
-  signaturePath: string,
-  keyPath: string,
-  run: CommandRunner,
-  gpgPath: string,
-): Promise<void> {
-  const gnupgHome = join(workDir, 'gnupg');
-  await mkdir(gnupgHome, { recursive: true, mode: 0o700 });
-  const commonArgs = ['--homedir', gnupgHome, '--batch', '--no-tty'] as const;
-
-  await runChecked(
-    run,
-    gpgPath,
-    [...commonArgs, '--import', keyPath],
-    'Importing the official FFmpeg signing key',
-  );
-
-  const keyList = await runChecked(
-    run,
-    gpgPath,
-    [...commonArgs, '--with-colons', '--list-keys'],
-    'Checking the official FFmpeg signing key',
-  );
-  const fingerprints = keyList.stdout
-    .split('\n')
-    .filter((line) => line.startsWith('fpr:'))
-    .map((line) => line.split(':')[9])
-    .filter((fingerprint): fingerprint is string => Boolean(fingerprint));
-  if (!fingerprints.includes(FFMPEG_PUBLIC_KEY_FINGERPRINT)) {
-    throw new FfmpegBuildError('The downloaded FFmpeg signing key has an unexpected fingerprint.');
-  }
-
-  await runChecked(
-    run,
-    gpgPath,
-    [...commonArgs, '--no-auto-key-retrieve', '--verify', signaturePath, archivePath],
-    'Verifying the official FFmpeg source signature',
-  );
-}
-
 async function isUsableBuild(paths: ManagedFfmpegPaths, version: string): Promise<boolean> {
   try {
     const marker = JSON.parse(await readFile(paths.markerPath, 'utf8')) as Partial<BuildMarker>;
@@ -232,7 +189,6 @@ export class FfmpegSourceManager {
   private readonly cacheRoot: string;
   private readonly fetchImpl: typeof fetch;
   private readonly run: CommandRunner;
-  private readonly gpgPath: string;
   private readonly configureArgs: readonly string[];
 
   constructor(options: FfmpegSourceManagerOptions = {}) {
@@ -244,8 +200,7 @@ export class FfmpegSourceManager {
     if (typeof this.fetchImpl !== 'function') {
       throw new FfmpegBuildError('This Node.js version does not provide fetch().');
     }
-    this.run = options.run ?? defaultRun;
-    this.gpgPath = options.gpgPath ?? 'gpg';
+    this.run = options.run ?? runCommand;
     this.configureArgs = options.configureArgs ?? DEFAULT_FFMPEG_CONFIGURE_ARGS;
   }
 
@@ -274,14 +229,7 @@ export class FfmpegSourceManager {
       );
       await downloadOfficialFile(ffmpegSignatureUrl(this.version), signaturePath, this.fetchImpl);
       await downloadOfficialFile(FFMPEG_PUBLIC_KEY_URL, keyPath, this.fetchImpl);
-      await verifyOfficialSignature(
-        workDir,
-        archivePath,
-        signaturePath,
-        keyPath,
-        this.run,
-        this.gpgPath,
-      );
+      await verifyFfmpegSignature({ archivePath, signaturePath, keyPath });
 
       const extractDir = join(workDir, 'extract');
       await mkdir(extractDir, { recursive: true });

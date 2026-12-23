@@ -1,0 +1,235 @@
+import {
+  app,
+  BaseWindow,
+  screen,
+  WebContentsView,
+  type WebContents,
+} from 'electron';
+import { FfmpegSourceManager, runCommand } from '../ffmpeg/manager.js';
+import {
+  WHIM_JOB_ENV,
+  parseJobConfig,
+  type WhimJobConfig,
+} from '../shared/job.js';
+import { CaptureSession } from './capture.js';
+import { WHIM_CLIENT_SCRIPT } from './clientScript.js';
+import { ElectronCaptureBackend } from './electronBackend.js';
+import { createHostHtml } from './hostHtml.js';
+import { getPreloadPath } from './paths.js';
+import { createProgressHtml, createProgressUpdateScript } from './progressHtml.js';
+import { RequestCoordinator } from './request.js';
+import { startWhimServer, type WhimServer } from './server.js';
+import { createJobWindowLayout } from './windowLayout.js';
+import { executeEncodeJob, type EncodeProgress } from './job.js';
+
+type ProgressInput = EncodeProgress | { stage: 'ffmpeg' };
+
+function progressLabel(progress: ProgressInput): { label: string; percent: number } {
+  switch (progress.stage) {
+    case 'ffmpeg':
+      return { label: 'Preparing Whim-managed FFmpeg.', percent: 5 };
+    case 'setup':
+      return { label: 'Preparing the page.', percent: 10 };
+    case 'audio':
+      return { label: 'Reading audio.', percent: 15 };
+    case 'capture': {
+      const ratio = progress.total > 0 ? progress.current / progress.total : 0;
+      return {
+        label:
+          progress.current === 0
+            ? 'Capturing frames.'
+            : `Captured ${progress.current} of ${progress.total} frames.`,
+        percent: 15 + ratio * 70,
+      };
+    }
+    case 'encode':
+      return { label: 'Encoding video.', percent: 85 };
+    case 'verify':
+      return { label: 'Verifying output.', percent: 95 };
+    case 'finalize':
+      return { label: 'Finalizing output.', percent: 100 };
+  }
+}
+
+function preventExternalNavigation(
+  contents: WebContents,
+  origin: string,
+  onFailure: (error: Error) => void,
+): void {
+  const allowed = (url: string): boolean => url === origin || url.startsWith(`${origin}/`);
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event, url) => {
+    if (!allowed(url)) event.preventDefault();
+  });
+  contents.on('will-redirect', (event, url) => {
+    if (!allowed(url)) event.preventDefault();
+  });
+  contents.on(
+    'did-fail-load',
+    (_event, _errorCode, errorDescription, _validatedURL, isMainFrame) => {
+      if (isMainFrame) onFailure(new Error(`Whim host failed to load: ${errorDescription}`));
+    },
+  );
+  contents.on('render-process-gone', () => {
+    onFailure(new Error('The Whim renderer process stopped unexpectedly.'));
+  });
+}
+
+function closeContents(view: WebContentsView | undefined): void {
+  if (view && !view.webContents.isDestroyed()) view.webContents.close();
+}
+
+async function runJob(config: WhimJobConfig): Promise<void> {
+  let server: WhimServer | undefined;
+  let window: BaseWindow | undefined;
+  let captureView: WebContentsView | undefined;
+  let progressView: WebContentsView | undefined;
+  let backend: ElectronCaptureBackend | undefined;
+  const coordinator = new RequestCoordinator();
+  let closeRequested = false;
+  let cleaningUp = false;
+  let jobStarted = false;
+
+  const requestClose = (): void => {
+    if (cleaningUp) return;
+    closeRequested = true;
+    const error = new Error('The Whim window was closed.');
+    backend?.fail(error);
+    coordinator.cancel(error);
+  };
+  const onSigint = (): void => requestClose();
+  const onSigterm = (): void => requestClose();
+
+  const updateProgress = (progress: ProgressInput): void => {
+    const { label, percent } = progressLabel(progress);
+    console.log(`[whim] ${label}`);
+    if (progressView && !progressView.webContents.isDestroyed()) {
+      void progressView.webContents
+        .executeJavaScript(createProgressUpdateScript(label, percent))
+        .catch(() => undefined);
+    }
+  };
+
+  const cleanup = async (): Promise<void> => {
+    if (cleaningUp) return;
+    cleaningUp = true;
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
+    backend?.close();
+    closeContents(captureView);
+    closeContents(progressView);
+    if (server) await server.close().catch(() => undefined);
+    if (window && !window.isDestroyed()) window.destroy();
+  };
+
+  try {
+    server = await startWhimServer({
+      rootDir: config.cwd,
+      hostHtml: createHostHtml(),
+      clientScript: WHIM_CLIENT_SCRIPT,
+    });
+    const layout = createJobWindowLayout(screen.getPrimaryDisplay().workAreaSize);
+    window = new BaseWindow({
+      width: layout.window.width,
+      height: layout.window.height,
+      frame: false,
+      resizable: false,
+      minimizable: false,
+      backgroundColor: '#111111',
+      title: 'Whim',
+      show: true,
+    });
+    window.center();
+    captureView = new WebContentsView({
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        sandbox: true,
+        backgroundThrottling: false,
+        preload: getPreloadPath(),
+      },
+    });
+    progressView = new WebContentsView({
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        sandbox: true,
+        backgroundThrottling: false,
+      },
+    });
+    window.contentView.addChildView(captureView);
+    window.contentView.addChildView(progressView);
+    captureView.setBounds(layout.captureView);
+    progressView.setBounds(layout.progressView);
+    captureView.webContents.setAudioMuted(true);
+    window.on('closed', requestClose);
+    window.on('resize', () => {
+      if (jobStarted) requestClose();
+    });
+    process.once('SIGINT', onSigint);
+    process.once('SIGTERM', onSigterm);
+
+    backend = new ElectronCaptureBackend(captureView.webContents, coordinator);
+    const captureBackend = backend;
+    preventExternalNavigation(captureView.webContents, server.origin, (error) =>
+      captureBackend.fail(error),
+    );
+    preventExternalNavigation(progressView.webContents, server.origin, () => undefined);
+
+    const progressUrl = `data:text/html;charset=utf-8,${encodeURIComponent(createProgressHtml())}`;
+    await Promise.all([
+      captureView.webContents.loadURL(`${server.origin}/__whim/host`),
+      progressView.webContents.loadURL(progressUrl),
+    ]);
+    updateProgress({ stage: 'ffmpeg' });
+
+    const ffmpegPaths = await new FfmpegSourceManager().ensureBuilt();
+    jobStarted = true;
+    const result = await executeEncodeJob(config.options, config.cwd, {
+      ffmpegPaths,
+      run: runCommand,
+      alphaSupport: 'unknown',
+      onProgress: updateProgress,
+      onWarning: (warning) => console.warn(`[whim] ${warning}`),
+      createCaptureSession: (options) =>
+        new CaptureSession({
+          coordinator,
+          backend: captureBackend,
+          outputDir: options.outputDir,
+          audioOutputDir: options.audioOutputDir,
+          force: options.force,
+          onWarning: options.onWarning,
+          settleMs: 20,
+          captureTimeoutMs: 60_000,
+        }),
+    });
+    for (const warning of result.warnings) console.warn(`[whim] ${warning}`);
+    console.log(`Wrote ${result.outputPath}`);
+    await cleanup();
+    app.exit(0);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Whim: ${message}`);
+    await cleanup();
+    app.exit(closeRequested ? 130 : 1);
+  }
+}
+
+app.whenReady()
+  .then(async () => {
+    let config: WhimJobConfig;
+    try {
+      config = parseJobConfig(process.env[WHIM_JOB_ENV]);
+    } catch (error) {
+      console.error(`Whim: ${error instanceof Error ? error.message : String(error)}`);
+      app.exit(2);
+      return;
+    }
+    await runJob(config);
+  })
+  .catch((error: unknown) => {
+    console.error(`Whim: ${error instanceof Error ? error.message : String(error)}`);
+    app.exit(1);
+  });

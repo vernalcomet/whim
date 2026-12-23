@@ -13,6 +13,7 @@ export class ElectronCaptureBackend implements CaptureBackend {
   private readonly hostReadyListener: (event: IpcMainEvent) => void;
   private readonly hostReady: Promise<void>;
   private hostReadyTimer?: NodeJS.Timeout;
+  private rejectHostReady: (error: Error) => void = () => undefined;
   private closed = false;
 
   constructor(
@@ -30,6 +31,7 @@ export class ElectronCaptureBackend implements CaptureBackend {
     this.hostReady = new Promise<void>((resolve, reject) => {
       markReady = resolve;
       failReady = reject;
+      this.rejectHostReady = reject;
     });
     // The promise is also awaited by send(); this handler prevents an unhandled
     // rejection if the host fails before the first command is sent.
@@ -53,17 +55,23 @@ export class ElectronCaptureBackend implements CaptureBackend {
   async capture(rect: CaptureRect): Promise<Buffer> {
     if (this.closed || this.contents.isDestroyed()) throw new Error('Capture webContents is closed.');
     const image = await this.contents.capturePage(rect, { stayAwake: true });
+    if (image.isEmpty()) throw new Error('capturePage returned an empty image.');
     const png = image.toPNG({ scaleFactor: 1 });
     if (png.byteLength === 0) throw new Error('capturePage returned an empty image.');
     return png;
   }
 
+  fail(error: Error): void {
+    this.rejectHostReady(error);
+    this.coordinator.cancel(error);
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.fail(new Error('Capture webContents is closed.'));
     if (this.hostReadyTimer) clearTimeout(this.hostReadyTimer);
     ipcMain.removeListener(RESPONSE_CHANNEL, this.responseListener);
     ipcMain.removeListener(HOST_READY_CHANNEL, this.hostReadyListener);
-    this.coordinator.cancel();
   }
 }
