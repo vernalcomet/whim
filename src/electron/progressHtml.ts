@@ -1,3 +1,5 @@
+import { WHIM_LOGO_DATA_URI } from './logo.js';
+
 export function createProgressHtml(): string {
   return `<!doctype html>
 <html lang="en">
@@ -16,7 +18,7 @@ export function createProgressHtml(): string {
         justify-content: center;
         gap: 22px;
       }
-      .logo { font-size: 42px; font-weight: 800; letter-spacing: 0.08em; }
+      .logo { display: block; width: 64px; height: 64px; object-fit: contain; }
       .bar { width: 60%; height: 8px; border-radius: 999px; background: #333; overflow: hidden; }
       .bar > div { width: 0%; height: 100%; background: #8ab4ff; transition: width 120ms linear; }
       .message { font-size: 15px; color: #c8c8c8; text-align: center; }
@@ -24,7 +26,7 @@ export function createProgressHtml(): string {
     </style>
   </head>
   <body>
-    <div class="logo">WHIM</div>
+    <img class="logo" src="${WHIM_LOGO_DATA_URI}" alt="Whim" />
     <div class="bar"><div id="progress"></div></div>
     <div class="message" id="message">Preparing Whim.</div>
     <div class="note">Do not close or minimize this window.</div>

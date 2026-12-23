@@ -162,6 +162,8 @@ async function copyCompiledApp(version) {
   }
   await mkdir(join(resourcesDir, 'preload'), { recursive: true });
   await copyFile(join(projectRoot, 'preload', 'bridge.cjs'), join(resourcesDir, 'preload', 'bridge.cjs'));
+  await mkdir(join(resourcesDir, 'assets'), { recursive: true });
+  await copyFile(join(projectRoot, 'assets', 'whim_logo.svg'), join(resourcesDir, 'assets', 'whim_logo.svg'));
   await writeFile(
     join(resourcesDir, 'app', 'package.json'),
     `${JSON.stringify({ name: 'Whim', version, main: 'main.js', type: 'module' }, null, 2)}\n`,
