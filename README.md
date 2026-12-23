@@ -47,6 +47,8 @@ npm run package:app
 
 This creates `build/Whim.app` containing the Electron runtime, compiled CLI and encode helper, preload bridge, production dependencies, and Whim-managed FFmpeg 9.1 / ffprobe with their non-system shared libraries under `Contents/Resources/ffmpeg-media/9.1`. Packaging uses the official FFmpeg source manager; it does not use a Homebrew, system, or third-party FFmpeg executable as a fallback. A new source build downloads and verifies the official archive and signature before compiling.
 
+The Icon Composer source is stored at `assets/whim_icon.icon`. Packaging uses Xcode's `actool` to embed the macOS 26+ icon in `Contents/Resources/Assets.car` and generate the legacy `whim_icon.icns` fallback. `CFBundleIconFile` and `CFBundleIconName` are set to `whim_icon`. Packaging therefore requires Xcode 26 or later with Icon Composer support.
+
 The generated app can be moved as a single bundle. Its PATH launcher invokes the bundled Electron executable in Node mode for the CLI, and encoding starts that same executable in helper mode. At runtime Whim does not need an external Node, Electron, or FFmpeg installation and does not download, build, or search `PATH` for media tools. Missing or broken bundled media is an error, not a reason to use another FFmpeg.
 
 Packaging checks the bundled binaries and rejects app-bundle symlinks that point outside the app. It ad-hoc signs the development package by default. Set `WHIM_CODESIGN_IDENTITY` to use a distribution signing identity; distribution signing and notarization remain separate release steps.

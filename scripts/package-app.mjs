@@ -5,6 +5,7 @@ import {
   copyFile,
   cp,
   mkdir,
+  mkdtemp,
   readFile,
   readdir,
   realpath,
@@ -13,6 +14,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -119,6 +121,14 @@ function setPlistString(xml, key, value) {
   return xml.replace(expression, `$1${escapeXml(value)}$2`);
 }
 
+function addPlistString(xml, key, value) {
+  if (xml.includes(`<key>${key}</key>`)) return setPlistString(xml, key, value);
+  const rootEnd = /\n<\/dict>\s*<\/plist>\s*$/.exec(xml);
+  if (!rootEnd) throw new Error('Info.plist has no root dictionary to update.');
+  const entry = `\n\t<key>${key}</key>\n\t<string>${escapeXml(value)}</string>`;
+  return `${xml.slice(0, rootEnd.index)}${entry}${xml.slice(rootEnd.index)}`;
+}
+
 async function updateAppMetadata(version) {
   const contents = join(outputApp, 'Contents');
   const macosDir = join(contents, 'MacOS');
@@ -136,6 +146,68 @@ async function updateAppMetadata(version) {
   plist = setPlistString(plist, 'CFBundleShortVersionString', version);
   plist = setPlistString(plist, 'CFBundleVersion', version);
   await writeFile(plistPath, plist);
+}
+
+async function bundleAppIcon() {
+  const iconSource = join(projectRoot, 'assets', 'whim_icon.icon');
+  if (!existsSync(iconSource)) {
+    throw new Error(`Whim Icon Composer source is missing: ${iconSource}`);
+  }
+
+  const temporaryDir = await mkdtemp(join(tmpdir(), 'whim-icon-'));
+  try {
+    const partialPlist = join(temporaryDir, 'icon.plist');
+    // actool emits both the macOS 26+ Assets.car representation and a
+    // legacy .icns fallback. Keep the source .icon in the project, not the app.
+    const actool = (await run('xcrun', ['-f', 'actool'])).stdout.trim();
+    const iconArguments = [
+      iconSource,
+      '--compile',
+      resourcesDir,
+      '--output-format',
+      'human-readable-text',
+      '--notices',
+      '--warnings',
+      '--errors',
+      '--output-partial-info-plist',
+      partialPlist,
+      '--app-icon',
+      'whim_icon',
+      '--include-all-app-icons',
+      '--enable-on-demand-resources',
+      'NO',
+      '--development-region',
+      'en',
+      '--target-device',
+      'mac',
+      '--minimum-deployment-target',
+      '13.0',
+      '--platform',
+      'macosx',
+    ];
+    try {
+      // Newer actool versions otherwise emit only a small subset of the
+      // legacy icon sizes. Older Xcode 26 tools do not know this option.
+      await run(actool, [...iconArguments, '--standalone-icon-behavior', 'all']);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!message.includes("Unknown argument '--standalone-icon-behavior'")) throw error;
+      await run(actool, iconArguments);
+    }
+    for (const filename of ['Assets.car', 'whim_icon.icns']) {
+      if (!existsSync(join(resourcesDir, filename))) {
+        throw new Error(`actool did not create ${filename}.`);
+      }
+    }
+
+    const plistPath = join(outputApp, 'Contents', 'Info.plist');
+    let plist = await readFile(plistPath, 'utf8');
+    plist = setPlistString(plist, 'CFBundleIconFile', 'whim_icon');
+    plist = addPlistString(plist, 'CFBundleIconName', 'whim_icon');
+    await writeFile(plistPath, plist);
+  } finally {
+    await rm(temporaryDir, { recursive: true, force: true });
+  }
 }
 
 async function copyCompiledApp(version) {
@@ -308,6 +380,7 @@ async function bundleMedia(sourcePaths, destinationRoot) {
 async function main() {
   const packageJson = JSON.parse(await readFile(join(projectRoot, 'package.json'), 'utf8'));
   await copyCompiledApp(packageJson.version);
+  await bundleAppIcon();
   await copyProductionDependencies();
 
   // The manager is used only at packaging time. OpenPGP is dynamically loaded
