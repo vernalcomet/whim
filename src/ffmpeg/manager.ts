@@ -13,6 +13,7 @@ import {
 } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { withHomebrewBuildTools } from './environment.js';
 import { verifyFfmpegSignature } from './signature.js';
 import {
   DEFAULT_FFMPEG_VERSION,
@@ -45,6 +46,7 @@ export interface CommandResult {
 
 export interface CommandOptions {
   cwd?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 export type CommandRunner = (
@@ -58,6 +60,7 @@ export interface FfmpegSourceManagerOptions {
   version?: string;
   fetch?: typeof fetch;
   run?: CommandRunner;
+  env?: NodeJS.ProcessEnv;
   configureArgs?: readonly string[];
 }
 
@@ -78,7 +81,7 @@ export const runCommand: CommandRunner = (command, args, options) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, [...args], {
       cwd: options?.cwd,
-      env: process.env,
+      env: options?.env ?? process.env,
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -113,10 +116,11 @@ async function runChecked(
   args: readonly string[],
   description: string,
   cwd?: string,
+  env?: NodeJS.ProcessEnv,
 ): Promise<CommandResult> {
   let result: CommandResult;
   try {
-    result = await run(command, args, { cwd });
+    result = await run(command, args, { cwd, ...(env ? { env } : {}) });
   } catch (error) {
     throw new FfmpegBuildError(`${description} could not be started: ${String(error)}`, {
       cause: error,
@@ -189,6 +193,7 @@ export class FfmpegSourceManager {
   private readonly cacheRoot: string;
   private readonly fetchImpl: typeof fetch;
   private readonly run: CommandRunner;
+  private readonly env: NodeJS.ProcessEnv;
   private readonly configureArgs: readonly string[];
 
   constructor(options: FfmpegSourceManagerOptions = {}) {
@@ -201,6 +206,7 @@ export class FfmpegSourceManager {
       throw new FfmpegBuildError('This Node.js version does not provide fetch().');
     }
     this.run = options.run ?? runCommand;
+    this.env = withHomebrewBuildTools(options.env ?? process.env);
     this.configureArgs = options.configureArgs ?? DEFAULT_FFMPEG_CONFIGURE_ARGS;
   }
 
@@ -250,6 +256,7 @@ export class FfmpegSourceManager {
         [...this.configureArgs],
         'Configuring FFmpeg with required codecs (libx264, libvpx, and libopus development libraries are required; no system FFmpeg fallback)',
         sourceDir,
+        this.env,
       );
       await runChecked(
         this.run,
@@ -257,6 +264,7 @@ export class FfmpegSourceManager {
         ['-j', String(Math.max(1, cpus().length))],
         'Building FFmpeg and ffprobe from the official source',
         sourceDir,
+        this.env,
       );
 
       const stagingBinDir = join(stagingRoot, 'bin');

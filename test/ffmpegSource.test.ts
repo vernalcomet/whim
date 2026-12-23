@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -32,6 +32,22 @@ describe('official FFmpeg source paths', () => {
     expect(() =>
       assertManagedFfmpegBinary('/opt/homebrew/bin/ffmpeg', paths),
     ).toThrow(/outside the managed FFmpeg directory/);
+  });
+
+  it('rejects a managed-bin symlink to an external executable', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'whim-ffmpeg-link-'));
+    try {
+      const paths = createManagedFfmpegPaths(root, '9.1');
+      await mkdir(paths.binDir, { recursive: true });
+      const outside = join(root, 'outside-ffmpeg');
+      await writeFile(outside, 'external');
+      await symlink(outside, paths.ffmpegPath);
+      expect(() => assertManagedFfmpegBinary(paths.ffmpegPath, paths)).toThrow(
+        /outside the managed FFmpeg directory/,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

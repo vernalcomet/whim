@@ -205,7 +205,6 @@ async function runJob(config: WhimJobConfig): Promise<void> {
           captureTimeoutMs: 60_000,
         }),
     });
-    for (const warning of result.warnings) console.warn(`[whim] ${warning}`);
     console.log(`Wrote ${result.outputPath}`);
     await cleanup();
     app.exit(0);

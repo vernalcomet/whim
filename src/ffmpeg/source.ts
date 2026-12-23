@@ -1,3 +1,4 @@
+import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export const FFMPEG_OFFICIAL_ORIGIN = 'https://ffmpeg.org';
@@ -61,4 +62,14 @@ export function assertManagedFfmpegBinary(
   paths: ManagedFfmpegPaths,
 ): void {
   assertPathInside(paths.binDir, candidate, 'FFmpeg binary');
+  // Lexical checks alone would allow a managed-bin symlink to escape to a
+  // Homebrew or system executable. Existing files can be checked synchronously;
+  // the path-only checks above still cover not-yet-created build outputs.
+  if (existsSync(candidate) && existsSync(paths.binDir)) {
+    assertPathInside(
+      realpathSync(paths.binDir),
+      realpathSync(candidate),
+      'FFmpeg binary',
+    );
+  }
 }
