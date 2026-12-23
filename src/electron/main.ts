@@ -5,7 +5,8 @@ import {
   WebContentsView,
   type WebContents,
 } from 'electron';
-import { FfmpegSourceManager, runCommand } from '../ffmpeg/manager.js';
+import { runCommand } from '../ffmpeg/manager.js';
+import { resolveFfmpegPaths } from '../ffmpeg/runtime.js';
 import {
   WHIM_JOB_ENV,
   parseJobConfig,
@@ -188,7 +189,10 @@ async function runJob(config: WhimJobConfig): Promise<void> {
     ]);
     updateProgress({ stage: 'ffmpeg' });
 
-    const ffmpegPaths = await new FfmpegSourceManager().ensureBuilt(abortController.signal);
+    const ffmpegPaths = await resolveFfmpegPaths({
+      signal: abortController.signal,
+      packaged: app.isPackaged,
+    });
     jobStarted = true;
     const result = await executeEncodeJob(config.options, config.cwd, {
       ffmpegPaths,

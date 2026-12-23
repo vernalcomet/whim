@@ -3,12 +3,24 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  WHIM_BUNDLED_RUNTIME_ENV,
+  WHIM_BUNDLED_RUNTIME_VALUE,
+  WHIM_HELPER_ENV,
+  WHIM_HELPER_VALUE,
+} from '../shared/bundle.js';
 import { serializeJobConfig } from '../shared/job.js';
 import type { EncodeOptions } from './args.js';
 import type { CliIo } from './index.js';
 import { CliExitError } from './exit.js';
 
 function electronBinary(): string {
+  if (process.env[WHIM_BUNDLED_RUNTIME_ENV] === WHIM_BUNDLED_RUNTIME_VALUE) {
+    // A packaged launcher starts this file through Electron's Node mode, so
+    // process.execPath is the app's own Electron executable.
+    if (process.execPath && existsSync(process.execPath)) return process.execPath;
+    throw new Error('The bundled Electron executable could not be resolved.');
+  }
   const require = createRequire(import.meta.url);
   const binary: unknown = require('electron');
   if (typeof binary !== 'string' || binary.length === 0) {
@@ -32,12 +44,22 @@ export async function encodeWithElectron(options: EncodeOptions, io: CliIo): Pro
     throw new Error('Whim encoding is currently supported only on macOS.');
   }
   const cwd = resolve(io.cwd);
-  const child = spawn(electronBinary(), [helperPath()], {
+  const bundledRuntime =
+    process.env[WHIM_BUNDLED_RUNTIME_ENV] === WHIM_BUNDLED_RUNTIME_VALUE;
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    WHIM_JOB_CONFIG: serializeJobConfig({ cwd, options }),
+  };
+  if (bundledRuntime) {
+    // The launcher uses Node mode for the CLI; the helper must run as a full
+    // Electron app rather than inheriting that mode. A packaged app loads its
+    // Resources/app/main.js, which dispatches to electron/main.js using this flag.
+    delete env.ELECTRON_RUN_AS_NODE;
+    env[WHIM_HELPER_ENV] = WHIM_HELPER_VALUE;
+  }
+  const child = spawn(electronBinary(), bundledRuntime ? [] : [helperPath()], {
     cwd,
-    env: {
-      ...process.env,
-      WHIM_JOB_CONFIG: serializeJobConfig({ cwd, options }),
-    },
+    env,
     shell: false,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

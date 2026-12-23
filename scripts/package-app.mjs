@@ -1,0 +1,350 @@
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  readlink,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const projectRoot = resolve(fileURLToPath(new URL('../', import.meta.url)));
+const distDir = join(projectRoot, 'dist');
+const outputApp = process.env.WHIM_APP_OUTPUT
+  ? fileURLToPath(new URL(process.env.WHIM_APP_OUTPUT, `file://${projectRoot}`))
+  : join(projectRoot, 'build', 'Whim.app');
+const resourcesDir = join(outputApp, 'Contents', 'Resources');
+const mediaVersion = '9.1';
+const targetArchitecture = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x86_64' : undefined;
+
+if (!targetArchitecture) {
+  throw new Error(`Unsupported packaging architecture: ${process.arch}`);
+}
+if (!existsSync(join(distDir, 'cli', 'main.js'))) {
+  throw new Error('Run npm run build before packaging.');
+}
+
+async function run(command, args, options = {}) {
+  try {
+    const { stdout, stderr } = await execFileAsync(command, args, {
+      maxBuffer: 16 * 1024 * 1024,
+      ...options,
+    });
+    return { stdout, stderr };
+  } catch (error) {
+    const detail = error.stderr || error.stdout || error.message;
+    throw new Error(`${command} ${args.join(' ')} failed: ${detail}`, { cause: error });
+  }
+}
+
+function isSystemLibrary(path) {
+  return path.startsWith('/System/') || path.startsWith('/usr/lib/');
+}
+
+function isOutside(parent, candidate) {
+  const relation = relative(parent, candidate);
+  return relation === '..' || relation.startsWith(`..${sep}`) || isAbsolute(relation);
+}
+
+async function copyProductionDependencies() {
+  const modulesRoot = join(projectRoot, 'node_modules');
+  const destinationRoot = join(resourcesDir, 'node_modules');
+  await mkdir(destinationRoot, { recursive: true });
+  const { stdout } = await run('npm', ['ls', '--omit=dev', '--parseable', '--all']);
+  const packagePaths = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && line !== projectRoot);
+  for (const packagePath of packagePaths) {
+    if (isOutside(modulesRoot, packagePath)) {
+      throw new Error(`Production dependency is outside the project: ${packagePath}`);
+    }
+    const relation = relative(modulesRoot, packagePath);
+    if (!relation) continue;
+    const destination = join(destinationRoot, relation);
+    await mkdir(dirname(destination), { recursive: true });
+    // Dependencies must not retain links to the development node_modules tree.
+    await cp(packagePath, destination, {
+      recursive: true,
+      force: true,
+      dereference: true,
+    });
+  }
+}
+
+async function assertNoExternalSymlinks(root) {
+  const entries = await readdir(root, { withFileTypes: true });
+  for (const entry of entries) {
+    const path = join(root, entry.name);
+    if (entry.isSymbolicLink()) {
+      const target = await readlink(path);
+      const resolvedTarget = isAbsolute(target) ? target : resolve(dirname(path), target);
+      if (isOutside(root, resolvedTarget)) {
+        throw new Error(`App bundle contains an external symlink: ${path} -> ${target}`);
+      }
+    } else if (entry.isDirectory()) {
+      await assertNoExternalSymlinks(path);
+    }
+  }
+}
+
+/** Return every dependency, including dependencies of universal binaries. */
+async function machODependencies(path) {
+  const { stdout } = await run('otool', ['-L', path]);
+  const dependencies = [];
+  for (const line of stdout.split('\n')) {
+    const match = /^\s*(\S+)\s+\(compatibility version/.exec(line);
+    if (match) dependencies.push(match[1]);
+  }
+  return dependencies;
+}
+
+function escapeXml(value) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function setPlistString(xml, key, value) {
+  const expression = new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*(</string>)`);
+  if (!expression.test(xml)) throw new Error(`Info.plist is missing ${key}.`);
+  return xml.replace(expression, `$1${escapeXml(value)}$2`);
+}
+
+async function updateAppMetadata(version) {
+  const contents = join(outputApp, 'Contents');
+  const macosDir = join(contents, 'MacOS');
+  const oldExecutable = join(macosDir, 'Electron');
+  const newExecutable = join(macosDir, 'Whim');
+  if (existsSync(oldExecutable)) await rename(oldExecutable, newExecutable);
+  if (!existsSync(newExecutable)) throw new Error('Electron executable was not copied.');
+
+  const plistPath = join(contents, 'Info.plist');
+  let plist = await readFile(plistPath, 'utf8');
+  plist = setPlistString(plist, 'CFBundleDisplayName', 'Whim');
+  plist = setPlistString(plist, 'CFBundleExecutable', 'Whim');
+  plist = setPlistString(plist, 'CFBundleIdentifier', 'com.whim.app');
+  plist = setPlistString(plist, 'CFBundleName', 'Whim');
+  plist = setPlistString(plist, 'CFBundleShortVersionString', version);
+  plist = setPlistString(plist, 'CFBundleVersion', version);
+  await writeFile(plistPath, plist);
+}
+
+async function copyCompiledApp(version) {
+  const electronApp = join(projectRoot, 'node_modules', 'electron', 'dist', 'Electron.app');
+  if (!existsSync(electronApp)) throw new Error('Electron.app is missing. Run npm install.');
+  await rm(outputApp, { recursive: true, force: true });
+  await mkdir(join(outputApp, '..'), { recursive: true });
+  await cp(electronApp, outputApp, {
+    recursive: true,
+    force: true,
+    dereference: false,
+    verbatimSymlinks: true,
+  });
+  await updateAppMetadata(version);
+
+  // Copy each top-level compiled entry so Resources retains Electron's own
+  // frameworks and resources while gaining Whim's application files.
+  for (const entry of await readdir(distDir)) {
+    await cp(join(distDir, entry), join(resourcesDir, entry), {
+      recursive: true,
+      force: true,
+      dereference: false,
+    });
+  }
+  await mkdir(join(resourcesDir, 'preload'), { recursive: true });
+  await copyFile(join(projectRoot, 'preload', 'bridge.cjs'), join(resourcesDir, 'preload', 'bridge.cjs'));
+  await writeFile(
+    join(resourcesDir, 'app', 'package.json'),
+    `${JSON.stringify({ name: 'Whim', version, main: 'main.js', type: 'module' }, null, 2)}\n`,
+  );
+}
+
+/**
+ * Copy the arm64 slices of all non-system dylibs and rewrite their load
+ * commands to @loader_path. The resulting media directory is relocatable with
+ * the app bundle and does not depend on Homebrew or MacPorts at runtime.
+ */
+async function bundleMedia(sourcePaths, destinationRoot) {
+  const binDir = join(destinationRoot, 'bin');
+  const libDir = join(destinationRoot, 'lib');
+  await mkdir(binDir, { recursive: true });
+  await mkdir(libDir, { recursive: true });
+
+  const records = new Map();
+  const aliases = new Map();
+  const names = new Map();
+
+  async function addRecord(sourcePath) {
+    const realSource = await realpath(sourcePath);
+    const existing = records.get(realSource);
+    if (existing) {
+      aliases.set(sourcePath, realSource);
+      return existing;
+    }
+    const name = basename(sourcePath);
+    const previous = names.get(name);
+    if (previous && previous !== realSource) {
+      throw new Error(`Conflicting bundled dylib names for ${name}: ${previous} and ${realSource}`);
+    }
+    names.set(name, realSource);
+    const record = { realSource, name, dependencies: [] };
+    records.set(realSource, record);
+    aliases.set(sourcePath, realSource);
+    aliases.set(realSource, realSource);
+
+    for (const dependency of await machODependencies(realSource)) {
+      if (isSystemLibrary(dependency)) continue;
+      if (!dependency.startsWith('/')) {
+        throw new Error(`Unsupported non-absolute dependency ${dependency} in ${realSource}`);
+      }
+      const dependencyReal = await realpath(dependency);
+      if (dependencyReal === realSource) continue;
+      aliases.set(dependency, dependencyReal);
+      record.dependencies.push(dependency);
+      await addRecord(dependency);
+    }
+    return record;
+  }
+
+  const executableRecords = [];
+  for (const sourcePath of sourcePaths) {
+    const realSource = await realpath(sourcePath);
+    const record = { realSource, name: basename(sourcePath) };
+    executableRecords.push(record);
+    aliases.set(sourcePath, realSource);
+    aliases.set(realSource, realSource);
+    for (const dependency of await machODependencies(realSource)) {
+      if (isSystemLibrary(dependency)) continue;
+      if (!dependency.startsWith('/')) {
+        throw new Error(`Unsupported non-absolute dependency ${dependency} in ${realSource}`);
+      }
+      const dependencyReal = await realpath(dependency);
+      if (dependencyReal === realSource) continue;
+      aliases.set(dependency, dependencyReal);
+      await addRecord(dependency);
+    }
+  }
+
+  for (const record of records.values()) {
+    const destination = join(libDir, record.name);
+    const info = await run('lipo', ['-info', record.realSource]);
+    if (info.stdout.includes('Architectures in the fat file')) {
+      await run('lipo', [record.realSource, '-thin', targetArchitecture, '-output', destination]);
+    } else {
+      await copyFile(record.realSource, destination);
+    }
+    await chmod(destination, 0o755);
+  }
+
+  function lookup(dependency) {
+    const realSource = aliases.get(dependency);
+    const record = realSource ? records.get(realSource) : undefined;
+    if (!record) throw new Error(`No bundled record for dependency ${dependency}.`);
+    return record;
+  }
+
+  for (const record of executableRecords) {
+    const destination = join(binDir, record.name);
+    await copyFile(record.realSource, destination);
+    await chmod(destination, 0o755);
+    for (const dependency of await machODependencies(destination)) {
+      if (isSystemLibrary(dependency)) continue;
+      const dependencyRecord = lookup(dependency);
+      await run('install_name_tool', [
+        '-change',
+        dependency,
+        `@loader_path/../lib/${dependencyRecord.name}`,
+        destination,
+      ]);
+    }
+  }
+
+  for (const record of records.values()) {
+    const destination = join(libDir, record.name);
+    // Universal inputs can list different dependencies per architecture. Use
+    // the extracted target slice's actual load commands for patching.
+    for (const dependency of await machODependencies(destination)) {
+      if (isSystemLibrary(dependency)) continue;
+      if (!dependency.startsWith('/')) {
+        throw new Error(`Unsupported dependency ${dependency} in ${destination}.`);
+      }
+      const dependencyReal = await realpath(dependency);
+      if (dependencyReal === record.realSource) continue;
+      const dependencyRecord = lookup(dependency);
+      await run('install_name_tool', [
+        '-change',
+        dependency,
+        `@loader_path/${dependencyRecord.name}`,
+        destination,
+      ]);
+    }
+    await run('install_name_tool', ['-id', `@loader_path/${record.name}`, destination]);
+  }
+
+  const bundledFiles = [
+    ...executableRecords.map((record) => join(binDir, record.name)),
+    ...[...records.values()].map((record) => join(libDir, record.name)),
+  ];
+  for (const file of bundledFiles) {
+    for (const dependency of await machODependencies(file)) {
+      if (isSystemLibrary(dependency) || dependency.startsWith('@loader_path/')) continue;
+      throw new Error(`External dependency remains in ${file}: ${dependency}`);
+    }
+  }
+  return { records: records.size, files: bundledFiles };
+}
+
+async function main() {
+  const packageJson = JSON.parse(await readFile(join(projectRoot, 'package.json'), 'utf8'));
+  await copyCompiledApp(packageJson.version);
+  await copyProductionDependencies();
+
+  // The manager is used only at packaging time. OpenPGP is dynamically loaded
+  // there and is not needed by the standalone app's runtime module graph.
+  const { FfmpegSourceManager } = await import(pathToFileURL(join(distDir, 'ffmpeg', 'manager.js')));
+  const manager = new FfmpegSourceManager();
+  const sourceMedia = await manager.ensureBuilt();
+  const destinationMedia = join(resourcesDir, 'ffmpeg-media', mediaVersion);
+  await mkdir(destinationMedia, { recursive: true });
+  await copyFile(sourceMedia.markerPath, join(destinationMedia, 'build.json'));
+  const bundled = await bundleMedia(
+    [sourceMedia.ffmpegPath, sourceMedia.ffprobePath],
+    destinationMedia,
+  );
+  await assertNoExternalSymlinks(outputApp);
+  const identity = process.env.WHIM_CODESIGN_IDENTITY || '-';
+  if (process.env.WHIM_SKIP_CODESIGN !== '1') {
+    // install_name_tool invalidates the original signatures. Re-sign every
+    // modified Mach-O before asking dyld to load it.
+    for (const file of bundled.files) {
+      await run('codesign', ['--force', '--sign', identity, file]);
+    }
+  }
+
+  // Check the bundled executables before signing the app.
+  for (const name of ['ffmpeg', 'ffprobe']) {
+    const binary = join(destinationMedia, 'bin', name);
+    const { stdout } = await run(binary, ['-version']);
+    if (!stdout.includes('ffmpeg version') && !stdout.includes('ffprobe version')) {
+      throw new Error(`Bundled ${name} did not report its version.`);
+    }
+  }
+
+  if (process.env.WHIM_SKIP_CODESIGN !== '1') {
+    await run('codesign', ['--force', '--deep', '--sign', identity, outputApp]);
+  }
+  console.log(`Created ${outputApp}`);
+  console.log(`Bundled ${bundled.records} FFmpeg dependency libraries for ${targetArchitecture}.`);
+  if (identity === '-') console.log('Signed ad hoc; use WHIM_CODESIGN_IDENTITY for distribution signing.');
+}
+
+await main();

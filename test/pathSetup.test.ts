@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runAppSetup } from '../src/app/run.js';
 import { profilePathForShell, setupWhimPath } from '../src/app/pathSetup.js';
@@ -30,6 +30,20 @@ describe('user PATH setup', () => {
     const second = await setupWhimPath({ homeDir, cliPath, shell: '/bin/zsh' });
     expect(second.reason).toBe('already-exists');
     await expect(readFile(join(homeDir, '.zshrc'), 'utf8')).resolves.toBe(profile);
+  });
+
+  it('creates a bundled launcher without requiring system Node', async () => {
+    const { homeDir, cliPath } = await fixture();
+    const runtimePath = join(homeDir, 'Whim.app', 'Contents', 'MacOS', 'Whim');
+    await mkdir(dirname(runtimePath), { recursive: true });
+    await writeFile(runtimePath, 'runtime', { mode: 0o755 });
+    const result = await setupWhimPath({ homeDir, cliPath, runtimePath, shell: '/bin/zsh' });
+    const launcher = await readFile(result.commandPath, 'utf8');
+    expect(launcher).toContain('WHIM_BUNDLED_RUNTIME=1');
+    expect(launcher).toContain('ELECTRON_RUN_AS_NODE=1');
+    expect(launcher).toContain(runtimePath);
+    expect(launcher).toContain(cliPath);
+    expect(launcher).not.toContain('/usr/bin/env node');
   });
 
   it('backs up an existing profile and preserves its contents', async () => {

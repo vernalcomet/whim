@@ -35,9 +35,25 @@ The FFmpeg source manager resolves binaries only from Whim's managed official-so
 
 Alpha capture was also tested with `npm run prototype:alpha`. The transparent-window prototype produced an RGB PNG without an alpha channel, so alpha formats remain disabled rather than silently discarding transparency.
 
-The `.app` entry point is available as `npm run app`. It does not start an encode. If no user-level `whim` command exists, it shows an English Add to PATH / Cancel dialog; approval creates a user-level launcher and updates the detected shell profile with a backup, while cancellation makes no changes. Existing `whim` commands are never overwritten.
+The development `.app` entry point is available as `npm run app`. It does not start an encode. If no user-level `whim` command exists, it shows an English Add to PATH / Cancel dialog; approval creates a user-level launcher and updates the detected shell profile with a backup, while cancellation makes no changes. Existing `whim` commands are never overwritten.
 
-Interrupt handling uses the same cancellation signal for page requests, FFmpeg/ffprobe, and managed source-build commands. A timed SIGINT smoke test during capture exited with status 130 and left no final output or staging directory.
+## Standalone app
+
+Build the distributable app with:
+
+```sh
+npm run package:app
+```
+
+This creates `build/Whim.app` containing the Electron runtime, compiled CLI and encode helper, preload bridge, production dependencies, and Whim-managed FFmpeg 9.1 / ffprobe with their non-system shared libraries under `Contents/Resources/ffmpeg-media/9.1`. Packaging uses the official FFmpeg source manager; it does not use a Homebrew, system, or third-party FFmpeg executable as a fallback. A new source build downloads and verifies the official archive and signature before compiling.
+
+The generated app can be moved as a single bundle. Its PATH launcher invokes the bundled Electron executable in Node mode for the CLI, and encoding starts that same executable in helper mode. At runtime Whim does not need an external Node, Electron, or FFmpeg installation and does not download, build, or search `PATH` for media tools. Missing or broken bundled media is an error, not a reason to use another FFmpeg.
+
+Packaging checks the bundled binaries and rejects app-bundle symlinks that point outside the app. It ad-hoc signs the development package by default. Set `WHIM_CODESIGN_IDENTITY` to use a distribution signing identity; distribution signing and notarization remain separate release steps.
+
+A relocated-app smoke test also passed with an empty home directory and a restricted `PATH`, including PNG capture, bundled FFmpeg encoding, verification, and atomic output finalization.
+
+Interrupt handling uses the same cancellation signal for page requests, FFmpeg/ffprobe, and managed source-build commands. Timed SIGINT smoke tests during capture and during FFmpeg encoding exited with status 130 and left no final output or staging directory.
 
 ## Development
 

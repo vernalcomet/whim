@@ -19,7 +19,6 @@ import {
   throwIfCancelled,
 } from '../shared/cancellation.js';
 import { withHomebrewBuildTools } from './environment.js';
-import { verifyFfmpegSignature } from './signature.js';
 import {
   DEFAULT_FFMPEG_VERSION,
   FFMPEG_OFFICIAL_ORIGIN,
@@ -302,6 +301,9 @@ export class FfmpegSourceManager {
       );
       await downloadOfficialFile(FFMPEG_PUBLIC_KEY_URL, keyPath, this.fetchImpl, signal);
       throwIfCancelled(signal);
+      // OpenPGP is needed only while building at packaging/development time.
+      // Keep it out of the standalone app's runtime module graph.
+      const { verifyFfmpegSignature } = await import('./signature.js');
       await verifyFfmpegSignature({ archivePath, signaturePath, keyPath });
 
       const extractDir = join(workDir, 'extract');

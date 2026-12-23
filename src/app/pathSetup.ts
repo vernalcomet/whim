@@ -12,10 +12,13 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { WHIM_BUNDLED_RUNTIME_ENV, WHIM_BUNDLED_RUNTIME_VALUE } from '../shared/bundle.js';
 
 export interface PathSetupOptions {
   homeDir: string;
   cliPath: string;
+  /** Optional bundled Electron executable; when present no system Node is needed. */
+  runtimePath?: string;
   shell?: string;
   binDir?: string;
 }
@@ -122,10 +125,14 @@ export async function setupWhimPath(options: PathSetupOptions): Promise<PathSetu
   }
 
   const cliPath = resolve(options.cliPath);
+  const runtimePath = options.runtimePath ? resolve(options.runtimePath) : undefined;
   try {
     if (!(await stat(cliPath)).isFile()) throw new Error('not a file');
+    if (runtimePath && !(await stat(runtimePath)).isFile()) throw new Error('not a file');
   } catch (error) {
-    throw new PathSetupError(`Whim CLI path is not a file: ${cliPath}`, { cause: error });
+    throw new PathSetupError(`Whim CLI or bundled runtime path is not a file: ${cliPath}`, {
+      cause: error,
+    });
   }
 
   const shell = options.shell ?? '/bin/zsh';
@@ -151,7 +158,9 @@ export async function setupWhimPath(options: PathSetupOptions): Promise<PathSetu
     }
 
     await mkdir(binDir, { recursive: true, mode: 0o755 });
-    const launcher = `#!/bin/sh\nexec /usr/bin/env node ${shellQuote(cliPath)} "$@"\n`;
+    const launcher = runtimePath
+      ? `#!/bin/sh\nexport ${WHIM_BUNDLED_RUNTIME_ENV}=${WHIM_BUNDLED_RUNTIME_VALUE}\nexport ELECTRON_RUN_AS_NODE=1\nexec ${shellQuote(runtimePath)} ${shellQuote(cliPath)} "$@"\n`
+      : `#!/bin/sh\nexec /usr/bin/env node ${shellQuote(cliPath)} "$@"\n`;
     await writeFile(commandPath, launcher, { encoding: 'utf8', mode: 0o755, flag: 'wx' });
     commandCreated = true;
     await chmod(commandPath, 0o755);
