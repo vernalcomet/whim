@@ -92,6 +92,11 @@ describe('runCli', () => {
     const io = memoryIo();
     await expect(runCli(['--help'], io)).resolves.toBe(0);
     expect(io.out).toContain('Usage:');
+    expect(io.out).toContain('window.WhimContent');
+    expect(io.out).toContain('renderFrame(frame)');
+    expect(io.out).toContain('Raw postMessage protocol');
+    expect(io.out).toContain('sessionId');
+    expect(io.out).toContain('requestId');
     expect(io.err).toBe('');
   });
 
@@ -103,6 +108,11 @@ describe('runCli', () => {
       const markdown = await readFile(join(cwd, 'WHIM.md'), 'utf8');
       expect(markdown).toContain('whim --encode');
       expect(markdown).toContain('--overwrite');
+      expect(markdown).toContain('window.WhimContent');
+      expect(markdown).toContain('renderFrame(frame)');
+      expect(markdown).toContain('Raw postMessage protocol');
+      expect(markdown).toContain('sessionId');
+      expect(markdown).toContain('requestId');
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

@@ -23,7 +23,7 @@ This first implementation increment provides the TypeScript project skeleton and
 - alpha formats stay disabled until real macOS alpha capture is verified
 - unit and integration tests for these foundations
 
-The Node CLI now launches the Electron helper, which connects the local server, page bridge, capture session, managed FFmpeg build, verification, and atomic output job. A window-layout prototype is also available:
+The Node CLI now launches the Electron helper, which connects the local server, page bridge, capture session, managed FFmpeg build, verification, and atomic output job. For AI-generated pages, `whim --help` and `whim --help-md` include the `window.WhimContent` hooks, a minimal `index.html` example, and the version 1 `postMessage` protocol. A window-layout prototype is also available:
 
 ```sh
 npm run prototype
