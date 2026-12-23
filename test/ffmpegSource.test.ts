@@ -1,0 +1,60 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { FfmpegSourceManager } from '../src/ffmpeg/manager.js';
+import {
+  assertManagedFfmpegBinary,
+  createManagedFfmpegPaths,
+  ffmpegArchiveUrl,
+  ffmpegSignatureUrl,
+} from '../src/ffmpeg/source.js';
+
+describe('official FFmpeg source paths', () => {
+  it('uses official release URLs', () => {
+    expect(ffmpegArchiveUrl('9.1')).toBe(
+      'https://ffmpeg.org/releases/ffmpeg-9.1.tar.gz',
+    );
+    expect(ffmpegSignatureUrl('9.1')).toBe(
+      'https://ffmpeg.org/releases/ffmpeg-9.1.tar.gz.asc',
+    );
+  });
+
+  it('rejects versions that could alter the download URL', () => {
+    expect(() => ffmpegArchiveUrl('../system')).toThrow();
+  });
+
+  it('keeps managed binaries inside Whim cache and rejects Homebrew paths', () => {
+    const paths = createManagedFfmpegPaths('/Users/test/.whim/ffmpeg', '9.1');
+    expect(() =>
+      assertManagedFfmpegBinary(paths.ffmpegPath, paths),
+    ).not.toThrow();
+    expect(() =>
+      assertManagedFfmpegBinary('/opt/homebrew/bin/ffmpeg', paths),
+    ).toThrow(/outside the managed FFmpeg directory/);
+  });
+});
+
+describe('FfmpegSourceManager', () => {
+  it('reuses a valid managed build without consulting PATH or the network', async () => {
+    const cacheRoot = await mkdtemp(join(tmpdir(), 'whim-ffmpeg-test-'));
+    try {
+      const paths = createManagedFfmpegPaths(cacheRoot, '9.1');
+      await mkdir(paths.binDir, { recursive: true });
+      await writeFile(paths.ffmpegPath, 'ffmpeg', { mode: 0o755 });
+      await writeFile(paths.ffprobePath, 'ffprobe', { mode: 0o755 });
+      await writeFile(
+        paths.markerPath,
+        JSON.stringify({ version: '9.1', archiveSha256: 'test', configureArgs: [] }),
+      );
+      const run = vi.fn();
+      const fetch = vi.fn();
+      const manager = new FfmpegSourceManager({ cacheRoot, version: '9.1', run, fetch });
+      await expect(manager.ensureBuilt()).resolves.toEqual(paths);
+      expect(run).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      await rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+});

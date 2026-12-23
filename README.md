@@ -10,7 +10,15 @@ This first implementation increment provides the TypeScript project skeleton and
 - `--help`, `--version`, and `--help-md`
 - unit tests for the CLI foundation
 
-The Electron capture pipeline and FFmpeg execution are not implemented yet. FFmpeg will be built from the official FFmpeg source archive under Whim's management; Homebrew and system FFmpeg binaries will not be used as a fallback.
+The full Electron capture pipeline and FFmpeg execution are not implemented yet. A window-layout prototype is available:
+
+```sh
+npm run prototype
+```
+
+The prototype places an animated capture view below an opaque progress view in one native `BaseWindow`, then captures only the lower `WebContents`. It writes `whim-window-prototype.png` to the system temporary directory. Visual separation and clipped-view rendering still require macOS validation.
+
+The FFmpeg source manager resolves binaries only from Whim's managed official-source build directory. It downloads the official release archive and signing key, verifies the signature, and builds `ffmpeg` and `ffprobe`. Required development libraries such as libx264, libvpx, and libopus must be available; build failures never fall back to Homebrew or system FFmpeg.
 
 ## Development
 
