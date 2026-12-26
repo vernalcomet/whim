@@ -12,12 +12,23 @@ export const FORMATS = [
 
 export type OutputFormat = (typeof FORMATS)[number];
 
+export const QUALITY_PRESETS = ['low', 'medium', 'high', 'xhigh'] as const;
+
+export type QualityPreset = (typeof QUALITY_PRESETS)[number];
+
+export const DEFAULT_QUALITY: QualityPreset = 'high';
+
+export function supportsQualityPreset(format: OutputFormat): boolean {
+  return format === 'mp4' || format === 'webm' || format === 'mov' || format === 'alpha-webm';
+}
+
 export interface EncodeOptions {
   startFrame: number;
   endFrame: number;
   containerId: string;
   frameRate: number;
   format: OutputFormat;
+  quality?: QualityPreset;
   name: string;
   force: boolean;
   overwrite: boolean;
@@ -90,6 +101,15 @@ function parseFormat(value: string): OutputFormat {
   return value as OutputFormat;
 }
 
+function parseQuality(value: string): QualityPreset {
+  if (!QUALITY_PRESETS.includes(value as QualityPreset)) {
+    throw new CliUsageError(
+      `Unknown quality preset: ${value}. Expected one of: ${QUALITY_PRESETS.join(', ')}.`,
+    );
+  }
+  return value as QualityPreset;
+}
+
 interface ValueResult {
   value: string;
   nextIndex: number;
@@ -137,6 +157,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   let containerId = 'mainContent';
   let frameRate = 30;
   let format: OutputFormat = 'mp4';
+  let quality: QualityPreset | undefined;
   let name = 'out';
   let force = false;
   let overwrite = false;
@@ -149,6 +170,8 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         return '--frame-rate';
       case '-f':
         return '--format';
+      case '-q':
+        return '--quality';
       case '-n':
         return '--name';
       default:
@@ -210,6 +233,8 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       option === '--frame-rate' ||
       option === '-f' ||
       option === '--format' ||
+      option === '-q' ||
+      option === '--quality' ||
       option === '-n' ||
       option === '--name'
     ) {
@@ -229,6 +254,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         case '--format':
           format = parseFormat(result.value);
           break;
+        case '-q':
+        case '--quality':
+          quality = parseQuality(result.value);
+          break;
         case '-n':
         case '--name':
           name = parseName(result.value);
@@ -246,6 +275,9 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (startFrame > endFrame) {
     throw new CliUsageError('Start frame must be less than or equal to end frame.');
   }
+  if (quality !== undefined && !supportsQualityPreset(format)) {
+    throw new CliUsageError(`--quality is not supported for format: ${format}`);
+  }
 
   return {
     type: 'encode',
@@ -255,6 +287,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       containerId,
       frameRate,
       format,
+      ...(quality !== undefined ? { quality } : {}),
       name,
       force,
       overwrite,

@@ -216,7 +216,7 @@ describe('encode job', () => {
   it('runs managed FFmpeg with trimmed audio and verifies the result', async () => {
     const { cwd, calls, dependencies } = await fixture(true);
     const result = await executeEncodeJob(
-      jobOptions({ format: 'mp4', name: 'movie' }),
+      jobOptions({ format: 'mp4', quality: 'xhigh', name: 'movie' }),
       cwd,
       dependencies,
     );
@@ -224,6 +224,7 @@ describe('encode job', () => {
     const encode = calls.find((call) => call.command.endsWith('/ffmpeg'));
     expect(encode?.args).toContain('apad');
     expect(encode?.args).toContain('1');
+    expect(encode?.args[encode.args.indexOf('-crf') + 1]).toBe('14');
     expect(calls.some((call) => call.command.endsWith('/ffprobe'))).toBe(true);
     await expect(readFile(result.outputPath, 'utf8')).resolves.toBe('video');
   });

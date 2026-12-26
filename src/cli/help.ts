@@ -20,6 +20,7 @@ Options:
   -c,  --container-id <id>       Target container ID (default: mainContent)
   -fr, --frame-rate <number>     Frame rate (default: 30)
   -f,  --format <format>         mp4, png, webm, mov, alpha-png, alpha-webm, alpha-mov
+  -q,  --quality <level>         Video quality: low, medium, high (default), xhigh
   -n,  --name <name>             Output name without extension (default: out)
       --force                    Continue after page-side errors
       --overwrite                Allow replacing existing output
@@ -32,6 +33,9 @@ Notes:
     Negative target coordinates are rejected instead of being clipped.
   - PNG sequences use the original frame numbers.
   - PNG output ignores audio with a warning.
+  - --quality applies to video only (audio bitrate stays fixed). xhigh is
+    near-maximum non-lossless quality. Supported for mp4, webm, mov (and
+    alpha-webm); rejected for png, alpha-png, and alpha-mov.
   - Audio is trimmed to the inclusive frame range for video output.
   - Existing output requires --overwrite; --force does not overwrite files.
   - alpha-png, alpha-webm, and alpha-mov are disabled in v0.1.0.

@@ -59,6 +59,32 @@ describe('FFmpeg command construction', () => {
     expect(args).toContain('5');
     expect(args.at(-1)).toBe('/tmp/out/%04d.png');
   });
+
+  it.each([
+    ['mp4', 'low', '28', 'yuv420p'],
+    ['mp4', 'medium', '23', 'yuv420p'],
+    ['mp4', 'high', '18', 'yuv420p'],
+    ['mp4', 'xhigh', '14', 'yuv420p'],
+    ['webm', 'low', '40', 'yuv420p'],
+    ['webm', 'medium', '34', 'yuv420p'],
+    ['webm', 'high', '30', 'yuv420p'],
+    ['webm', 'xhigh', '22', 'yuv420p'],
+    ['mov', 'low', '0', 'yuv422p10le'],
+    ['mov', 'medium', '2', 'yuv422p10le'],
+    ['mov', 'high', '3', 'yuv422p10le'],
+    ['mov', 'xhigh', '4', 'yuv444p10le'],
+  ] as const)('maps %s quality %s to expected codec setting', (format, quality, value, pixFmt) => {
+    const args = buildVideoEncodeArgs({ ...base, format, quality });
+    const flag = format === 'mov' ? '-profile:v' : '-crf';
+    expect(args[args.indexOf(flag) + 1]).toBe(value);
+    expect(args[args.indexOf('-pix_fmt') + 1]).toBe(pixFmt);
+  });
+
+  it('rejects explicit quality presets for alpha-mov', () => {
+    expect(() =>
+      buildVideoEncodeArgs({ ...base, format: 'alpha-mov', outputPath: '/tmp/out.mov', quality: 'low' }),
+    ).toThrow(FfmpegEncodeError);
+  });
 });
 
 describe('runFfmpeg', () => {

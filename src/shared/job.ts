@@ -23,6 +23,7 @@ function optionsToArgs(options: EncodeOptions): string[] {
     '--name',
     options.name,
   ];
+  if (options.quality !== undefined) args.push('--quality', options.quality);
   if (options.force) args.push('--force');
   if (options.overwrite) args.push('--overwrite');
   return args;

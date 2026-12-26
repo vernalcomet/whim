@@ -305,6 +305,7 @@ export async function executeEncodeJob(
           width: dimensions.width,
           height: dimensions.height,
           format: options.format as VideoFormat,
+          quality: options.quality,
           outputPath,
           overwrite: false,
           audioPath: audio?.path,

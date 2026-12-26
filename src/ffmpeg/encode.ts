@@ -1,4 +1,9 @@
-import type { OutputFormat } from '../cli/args.js';
+import {
+  DEFAULT_QUALITY,
+  supportsQualityPreset,
+  type OutputFormat,
+  type QualityPreset,
+} from '../cli/args.js';
 import { throwIfCancelled } from '../shared/cancellation.js';
 import { assertManagedFfmpegBinary, type ManagedFfmpegPaths } from './source.js';
 import type { CommandRunner } from './manager.js';
@@ -13,6 +18,7 @@ export interface VideoEncodeOptions {
   width: number;
   height: number;
   format: VideoFormat;
+  quality?: QualityPreset;
   outputPath: string;
   overwrite: boolean;
   audioPath?: string;
@@ -27,24 +33,54 @@ export class FfmpegEncodeError extends Error {
   }
 }
 
-const CODEC_ARGS: Record<VideoFormat, readonly string[]> = {
-  mp4: ['-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p'],
-  webm: ['-c:v', 'libvpx-vp9', '-crf', '30', '-b:v', '0', '-pix_fmt', 'yuv420p'],
-  mov: ['-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le'],
-  'alpha-webm': [
-    '-c:v',
-    'libvpx-vp9',
-    '-crf',
-    '30',
-    '-b:v',
-    '0',
-    '-pix_fmt',
-    'yuva420p',
-    '-auto-alt-ref',
-    '0',
-  ],
-  'alpha-mov': ['-c:v', 'prores_ks', '-profile:v', '4', '-pix_fmt', 'yuva444p10le'],
+const H264_CRF: Record<QualityPreset, string> = {
+  low: '28',
+  medium: '23',
+  high: '18',
+  xhigh: '14',
 };
+
+const VP9_CRF: Record<QualityPreset, string> = {
+  low: '40',
+  medium: '34',
+  high: '30',
+  xhigh: '22',
+};
+
+const PRORES_PROFILE: Record<QualityPreset, { profile: string; pixFmt: string }> = {
+  low: { profile: '0', pixFmt: 'yuv422p10le' }, // Proxy
+  medium: { profile: '2', pixFmt: 'yuv422p10le' }, // Standard
+  high: { profile: '3', pixFmt: 'yuv422p10le' }, // HQ
+  xhigh: { profile: '4', pixFmt: 'yuv444p10le' }, // 4444 (non-alpha)
+};
+
+function codecArgsFor(format: VideoFormat, quality: QualityPreset): readonly string[] {
+  switch (format) {
+    case 'mp4':
+      return ['-c:v', 'libx264', '-preset', 'slow', '-crf', H264_CRF[quality], '-pix_fmt', 'yuv420p'];
+    case 'webm':
+      return ['-c:v', 'libvpx-vp9', '-crf', VP9_CRF[quality], '-b:v', '0', '-pix_fmt', 'yuv420p'];
+    case 'mov': {
+      const preset = PRORES_PROFILE[quality];
+      return ['-c:v', 'prores_ks', '-profile:v', preset.profile, '-pix_fmt', preset.pixFmt];
+    }
+    case 'alpha-webm':
+      return [
+        '-c:v',
+        'libvpx-vp9',
+        '-crf',
+        VP9_CRF[quality],
+        '-b:v',
+        '0',
+        '-pix_fmt',
+        'yuva420p',
+        '-auto-alt-ref',
+        '0',
+      ];
+    case 'alpha-mov':
+      return ['-c:v', 'prores_ks', '-profile:v', '4', '-pix_fmt', 'yuva444p10le'];
+  }
+}
 
 function audioCodecArgs(format: VideoFormat): readonly string[] {
   if (format === 'mp4') return ['-c:a', 'aac', '-b:a', '192k'];
@@ -119,8 +155,12 @@ export function buildVideoEncodeArgs(options: VideoEncodeOptions): string[] {
   } else {
     args.push('-an');
   }
+  if (options.quality !== undefined && !supportsQualityPreset(options.format)) {
+    throw new FfmpegEncodeError(`Quality presets are not supported for format: ${options.format}`);
+  }
+  const quality = options.quality ?? DEFAULT_QUALITY;
   args.push(
-    ...CODEC_ARGS[options.format],
+    ...codecArgsFor(options.format, quality),
     ...(audioInputIndex !== undefined ? audioCodecArgs(options.format) : []),
     '-t',
     String(options.duration),
