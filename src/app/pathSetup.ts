@@ -94,13 +94,19 @@ async function writeAtomic(path: string, data: string, mode: number): Promise<vo
   }
 }
 
-function profileContainsPath(content: string, binDir: string): boolean {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function profileContainsPath(content: string, binDir: string, homeDir: string): boolean {
+  const defaultBinDir = join(homeDir, '.local', 'bin');
+  const exactPattern = new RegExp(`${escapeRegExp(binDir)}(?=$|[:\\s"'])`);
+  const homeDefaultPattern = /(?:\$HOME|\$\{HOME\}|~)\/\.local\/bin(?=$|[:\s"'])/;
   return content.split('\n').some((line) => {
     const trimmed = line.trim();
-    return (
-      (trimmed.includes('PATH') && trimmed.includes(binDir)) ||
-      (trimmed.includes('PATH') && trimmed.includes('.local/bin'))
-    );
+    if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('PATH')) return false;
+    if (exactPattern.test(trimmed)) return true;
+    return binDir === defaultBinDir && homeDefaultPattern.test(trimmed);
   });
 }
 
@@ -138,7 +144,9 @@ export async function setupWhimPath(options: PathSetupOptions): Promise<PathSetu
   const shell = options.shell ?? '/bin/zsh';
   const line = pathLine(homeDir, binDir, shell);
   const originalProfile = await readIfExists(profilePath);
-  const profileNeedsUpdate = originalProfile === undefined || !profileContainsPath(originalProfile, binDir);
+  const originalMode = originalProfile === undefined ? 0o644 : (await stat(profilePath)).mode;
+  const profileNeedsUpdate =
+    originalProfile === undefined || !profileContainsPath(originalProfile, binDir, homeDir);
   let backupPath: string | undefined;
   let profileChanged = false;
   let commandCreated = false;
@@ -152,8 +160,7 @@ export async function setupWhimPath(options: PathSetupOptions): Promise<PathSetu
       }
       const separator = originalProfile && !originalProfile.endsWith('\n') ? '\n' : '';
       const updated = `${originalProfile ?? ''}${separator}${line}\n`;
-      const mode = originalProfile === undefined ? 0o644 : (await stat(profilePath)).mode;
-      await writeAtomic(profilePath, updated, mode);
+      await writeAtomic(profilePath, updated, originalMode);
       profileChanged = true;
     }
 
@@ -169,7 +176,7 @@ export async function setupWhimPath(options: PathSetupOptions): Promise<PathSetu
     if (commandCreated) await rm(commandPath, { force: true }).catch(() => undefined);
     if (profileChanged) {
       if (originalProfile === undefined) await rm(profilePath, { force: true }).catch(() => undefined);
-      else await writeAtomic(profilePath, originalProfile, (await stat(profilePath)).mode).catch(() => undefined);
+      else await writeAtomic(profilePath, originalProfile, originalMode).catch(() => undefined);
     }
     if (error instanceof PathSetupError) throw error;
     throw new PathSetupError(`Could not configure Whim PATH: ${String(error)}`, { cause: error });

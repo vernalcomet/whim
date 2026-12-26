@@ -74,6 +74,27 @@ describe('user PATH setup', () => {
       '/home/test/.config/fish/config.fish',
     );
   });
+
+  it('ignores commented PATH lines and checks custom binDir accurately', async () => {
+    const { homeDir, cliPath } = await fixture();
+    const profilePath = join(homeDir, '.zshrc');
+    await writeFile(profilePath, '# export PATH="$HOME/.local/bin:$PATH"\n');
+    const first = await setupWhimPath({ homeDir, cliPath, shell: '/bin/zsh' });
+    expect(first.changed).toBe(true);
+    const afterDefault = await readFile(profilePath, 'utf8');
+    expect(afterDefault).toContain('\nexport PATH="$HOME/.local/bin:$PATH"\n');
+
+    const customBin = join(homeDir, 'custom-bin');
+    const second = await setupWhimPath({
+      homeDir,
+      cliPath,
+      binDir: customBin,
+      shell: '/bin/zsh',
+    });
+    expect(second.changed).toBe(true);
+    const afterCustom = await readFile(profilePath, 'utf8');
+    expect(afterCustom).toContain(customBin);
+  });
 });
 
 describe('.app setup flow', () => {

@@ -141,20 +141,42 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   let force = false;
   let overwrite = false;
   const seen = new Set<string>();
+  const canonicalOption = (option: string): string => {
+    switch (option) {
+      case '-c':
+        return '--container-id';
+      case '-fr':
+        return '--frame-rate';
+      case '-f':
+        return '--format';
+      case '-n':
+        return '--name';
+      default:
+        return option;
+    }
+  };
 
   const markSeen = (option: string): void => {
-    if (seen.has(option)) {
-      throw new CliUsageError(`Option specified more than once: ${option}`);
+    const canonical = canonicalOption(option);
+    if (seen.has(canonical)) {
+      throw new CliUsageError(`Option specified more than once: ${canonical}`);
     }
-    seen.add(option);
+    seen.add(canonical);
   };
 
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
 
-    if (token === '-v' || token === '--version') return { type: 'version' };
-    if (token === '-h' || token === '--help') return { type: 'help' };
-    if (token === '-hm' || token === '--help-md') return { type: 'help-md' };
+    if (
+      token === '-v' ||
+      token === '--version' ||
+      token === '-h' ||
+      token === '--help' ||
+      token === '-hm' ||
+      token === '--help-md'
+    ) {
+      throw new CliUsageError(`${token} cannot be combined with other arguments.`);
+    }
 
     if (token === '-e' || token === '--encode') {
       if (encodeSeen) {

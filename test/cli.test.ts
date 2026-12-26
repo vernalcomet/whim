@@ -82,6 +82,10 @@ describe('parseArgs', () => {
     ['-e', '0', '1', '-f', 'gif'],
     ['-e', '0', '1', '-n', 'out.mp4'],
     ['-e', '0', '1', '-fr', '0'],
+    ['-e', '0', '1', '-f', 'png', '--format', 'mp4'],
+    ['-e', '0', '1', '-c', 'a', '--container-id', 'b'],
+    ['--force', '--help'],
+    ['-e', '0', '1', '--version'],
   ])('rejects invalid input: %s', (...args) => {
     expect(() => parseArgs(args)).toThrow(CliUsageError);
   });
