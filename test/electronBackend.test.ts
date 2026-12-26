@@ -81,4 +81,19 @@ describe('Electron capture view preparation', () => {
     ).rejects.toThrow('invalid capture dimensions');
     expect(view.setBounds).not.toHaveBeenCalled();
   });
+
+  it('clears the host-ready timeout once the host reports ready', () => {
+    vi.useFakeTimers();
+    try {
+      const { contents } = fixture();
+      const onCall = ipcMainMock.on.mock.calls.find(([channel]) => channel === 'whim:host-ready');
+      const hostReadyHandler = onCall?.[1] as ((event: { sender: unknown }) => void) | undefined;
+      expect(hostReadyHandler).toBeTypeOf('function');
+      expect(vi.getTimerCount()).toBe(1);
+      hostReadyHandler!({ sender: contents });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

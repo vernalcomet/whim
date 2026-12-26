@@ -11,7 +11,12 @@ import type {
 import { isRecord } from '../shared/protocol.js';
 import { frameFileName } from '../shared/frames.js';
 import { saveAudioPayload, type SavedAudio } from './audio.js';
-import { RequestCoordinator, WhimPageError, WhimProtocolError } from './request.js';
+import {
+  RequestCoordinator,
+  WhimPageError,
+  WhimProtocolError,
+  type RequestHandle,
+} from './request.js';
 
 export interface CaptureRect {
   x: number;
@@ -170,10 +175,7 @@ export class CaptureSession {
   async initialize(setup: SetupPayload): Promise<ContainerGeometry> {
     if (this.geometry) throw new Error('Capture session is already initialized.');
     const request = this.options.coordinator.request<ReadyPayload>('setup', setup);
-    const [, ready] = await Promise.all([
-      this.options.backend.send(request.message),
-      request.response,
-    ]);
+    const ready = await this.sendAndWait(request);
     if (!isRecord(ready) || !ready.geometry) {
       throw new WhimProtocolError('The page did not return container geometry.');
     }
@@ -185,10 +187,7 @@ export class CaptureSession {
     const request = this.options.coordinator.request<AudioResponsePayload>('audio', {});
     let payload: AudioResponsePayload;
     try {
-      [, payload] = await Promise.all([
-        this.options.backend.send(request.message),
-        request.response,
-      ]);
+      payload = await this.sendAndWait(request);
     } catch (error) {
       if (this.options.force && error instanceof WhimPageError && !error.fatal) {
         this.warn(`Audio page error ignored because --force was supplied: ${error.message}`);
@@ -257,6 +256,21 @@ export class CaptureSession {
     );
   }
 
+  private async sendAndWait<T>(request: RequestHandle<T>): Promise<T> {
+    // Prevent an unhandled rejection when backend.send() fails and cancels this request.
+    request.response.catch(() => undefined);
+    try {
+      await this.options.backend.send(request.message);
+    } catch (error) {
+      this.options.coordinator.cancelRequest(
+        request.message.requestId,
+        error instanceof Error ? error : new Error(String(error)),
+      );
+      throw error;
+    }
+    return await request.response;
+  }
+
   private async captureFrame(frame: number): Promise<string> {
     if (!this.geometry) throw new Error('Capture session has not been initialized.');
     // The first measurement can be larger than the initial native view. Grow
@@ -265,10 +279,7 @@ export class CaptureSession {
     const request = this.options.coordinator.request<RenderedPayload>('render', { frame });
     let rendered: RenderedPayload;
     try {
-      [, rendered] = await Promise.all([
-        this.options.backend.send(request.message),
-        request.response,
-      ]);
+      rendered = await this.sendAndWait(request);
     } catch (error) {
       if (!this.options.force || !(error instanceof WhimPageError) || error.fatal) throw error;
       this.warn(`Render page error ignored because --force was supplied: ${error.message}`);

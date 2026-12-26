@@ -138,6 +138,13 @@ export class RequestCoordinator {
     return true;
   }
 
+  cancelRequest(requestId: string, error = new Error('Whim request was cancelled.')): void {
+    const pending = this.pending.get(requestId);
+    if (!pending) return;
+    this.settle(requestId);
+    pending.reject(error);
+  }
+
   cancel(error = new Error('Whim request session was cancelled.')): void {
     for (const [requestId, pending] of this.pending) {
       clearTimeout(pending.timer);

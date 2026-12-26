@@ -35,9 +35,15 @@ export class ElectronCaptureBackend implements CaptureBackend {
     let markReady!: () => void;
     let failReady!: (error: Error) => void;
     this.hostReady = new Promise<void>((resolve, reject) => {
-      markReady = resolve;
-      failReady = reject;
-      this.rejectHostReady = reject;
+      markReady = () => {
+        this.clearHostReadyTimer();
+        resolve();
+      };
+      failReady = (error: Error) => {
+        this.clearHostReadyTimer();
+        reject(error);
+      };
+      this.rejectHostReady = failReady;
     });
     // The promise is also awaited by send(); this handler prevents an unhandled
     // rejection if the host fails before the first command is sent.
@@ -109,11 +115,17 @@ export class ElectronCaptureBackend implements CaptureBackend {
     this.coordinator.cancel(error);
   }
 
+  private clearHostReadyTimer(): void {
+    if (!this.hostReadyTimer) return;
+    clearTimeout(this.hostReadyTimer);
+    this.hostReadyTimer = undefined;
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
     this.fail(new Error('Capture webContents is closed.'));
-    if (this.hostReadyTimer) clearTimeout(this.hostReadyTimer);
+    this.clearHostReadyTimer();
     ipcMain.removeListener(RESPONSE_CHANNEL, this.responseListener);
     ipcMain.removeListener(HOST_READY_CHANNEL, this.hostReadyListener);
   }

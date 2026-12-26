@@ -275,4 +275,22 @@ describe('CaptureSession', () => {
     await expect(session.captureRange(0, 0)).rejects.toBeInstanceOf(WhimCaptureTimeoutError);
     session.close();
   });
+
+  it('cancels the pending coordinator request when backend.send fails', async () => {
+    const outputDir = await mkdtemp(join(tmpdir(), 'whim-capture-'));
+    cleanups.push(() => rm(outputDir, { recursive: true, force: true }));
+    const coordinator = new RequestCoordinator('send-fail');
+    const backend: CaptureBackend = {
+      send: async () => {
+        throw new Error('transport closed');
+      },
+      capture: async () => Buffer.from('fake png'),
+    };
+    const session = new CaptureSession({ coordinator, backend, outputDir, settleMs: 0 });
+    await expect(
+      session.initialize({ frameRate: 30, startFrame: 0, endFrame: 0, containerId: 'mainContent' }),
+    ).rejects.toThrow('transport closed');
+    expect(coordinator.pendingCount).toBe(0);
+    session.close();
+  });
 });

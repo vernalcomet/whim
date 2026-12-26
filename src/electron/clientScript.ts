@@ -10,7 +10,7 @@ export const WHIM_CLIENT_SCRIPT = String.raw`
   const PAGE_SOURCE = 'whim-page';
   const REQUEST_TYPES = ['setup', 'audio', 'render'];
   let active = null;
-  let queuedError = null;
+  let queuedErrors = [];
   let containerId = 'mainContent';
   let queue = Promise.resolve();
 
@@ -47,7 +47,7 @@ export const WHIM_CLIENT_SCRIPT = String.raw`
     if (active) {
       report(active, error, 'page', false);
     } else {
-      queuedError = error;
+      queuedErrors.push(error);
     }
   }
 
@@ -115,14 +115,25 @@ export const WHIM_CLIENT_SCRIPT = String.raw`
     })));
   }
 
+  function combineQueuedErrors(errors) {
+    if (errors.length === 1) return errors[0];
+    const messages = errors.map((error) =>
+      error && error.message ? error.message : String(error)
+    );
+    const combined = new Error(messages.join('\n'));
+    const firstWithStack = errors.find((error) => error && error.stack);
+    if (firstWithStack) combined.stack = firstWithStack.stack;
+    return combined;
+  }
+
   async function handle(request) {
     const state = { request, reported: false };
     active = state;
     try {
-      if (queuedError) {
-        const error = queuedError;
-        queuedError = null;
-        report(state, error, 'page', false);
+      if (queuedErrors.length > 0) {
+        const errors = queuedErrors;
+        queuedErrors = [];
+        report(state, combineQueuedErrors(errors), 'page', false);
         return;
       }
       if (request.type === 'setup') {
@@ -134,7 +145,7 @@ export const WHIM_CLIENT_SCRIPT = String.raw`
         await waitForFonts();
         await waitForImages();
         await nextPaint();
-        send(request, 'ready', { geometry: geometry(containerId) });
+        if (!state.reported) send(request, 'ready', { geometry: geometry(containerId) });
         return;
       }
       if (request.type === 'audio') {
@@ -142,7 +153,7 @@ export const WHIM_CLIENT_SCRIPT = String.raw`
         const audio = typeof hooks.getAudio === 'function'
           ? await hooks.getAudio()
           : { hasAudio: false };
-        send(request, 'audio', audio);
+        if (!state.reported) send(request, 'audio', audio);
         return;
       }
       if (request.type === 'render') {
@@ -158,7 +169,7 @@ export const WHIM_CLIENT_SCRIPT = String.raw`
         await waitForFonts();
         await waitForImages();
         await nextPaint();
-        send(request, 'rendered', { frame, geometry: geometry(containerId) });
+        if (!state.reported) send(request, 'rendered', { frame, geometry: geometry(containerId) });
         return;
       }
       throw fatalError('Unknown Whim request type.');
@@ -176,7 +187,7 @@ export const WHIM_CLIENT_SCRIPT = String.raw`
     if (typeof request.sessionId !== 'string' || typeof request.requestId !== 'string') return;
     if (!REQUEST_TYPES.includes(request.type) || !request.payload || typeof request.payload !== 'object') return;
     queue = queue.then(() => handle(request)).catch((error) => {
-      queuedError = error;
+      queuedErrors.push(error);
     });
   });
 })();
