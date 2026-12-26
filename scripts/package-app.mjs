@@ -22,19 +22,25 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 const projectRoot = resolve(fileURLToPath(new URL('../', import.meta.url)));
 const distDir = join(projectRoot, 'dist');
-const outputApp = process.env.WHIM_APP_OUTPUT
-  ? fileURLToPath(new URL(process.env.WHIM_APP_OUTPUT, `file://${projectRoot}`))
-  : join(projectRoot, 'build', 'Whim.app');
-const resourcesDir = join(outputApp, 'Contents', 'Resources');
 const mediaVersion = '9.1';
 const targetArchitecture = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x86_64' : undefined;
 
-if (!targetArchitecture) {
-  throw new Error(`Unsupported packaging architecture: ${process.arch}`);
+const EXCLUDED_DIST_PATTERNS = [
+  /^electron\/prototype(?:Main|Html|Layout)\.js(?:\.map)?$/,
+  /^electron\/alphaPrototypeMain\.js(?:\.map)?$/,
+];
+
+export function resolveOutputApp(rootDir, envOutput = process.env.WHIM_APP_OUTPUT) {
+  return envOutput ? resolve(rootDir, envOutput) : join(rootDir, 'build', 'Whim.app');
 }
-if (!existsSync(join(distDir, 'cli', 'main.js'))) {
-  throw new Error('Run npm run build before packaging.');
+
+export function shouldCopyDistEntry(relativePath) {
+  const normalized = relativePath.replaceAll(sep, '/');
+  return !EXCLUDED_DIST_PATTERNS.some((pattern) => pattern.test(normalized));
 }
+
+const outputApp = resolveOutputApp(projectRoot);
+const resourcesDir = join(outputApp, 'Contents', 'Resources');
 
 async function run(command, args, options = {}) {
   try {
@@ -61,12 +67,13 @@ function isOutside(parent, candidate) {
 async function copyProductionDependencies() {
   const modulesRoot = join(projectRoot, 'node_modules');
   const destinationRoot = join(resourcesDir, 'node_modules');
-  await mkdir(destinationRoot, { recursive: true });
   const { stdout } = await run('npm', ['ls', '--omit=dev', '--parseable', '--all']);
   const packagePaths = stdout
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line && line !== projectRoot);
+  if (packagePaths.length === 0) return;
+  await mkdir(destinationRoot, { recursive: true });
   for (const packagePath of packagePaths) {
     if (isOutside(modulesRoot, packagePath)) {
       throw new Error(`Production dependency is outside the project: ${packagePath}`);
@@ -270,6 +277,7 @@ async function copyCompiledApp(version) {
       recursive: true,
       force: true,
       dereference: false,
+      filter: (sourcePath) => shouldCopyDistEntry(relative(distDir, sourcePath)),
     });
   }
   await mkdir(join(resourcesDir, 'preload'), { recursive: true });
@@ -297,6 +305,20 @@ async function bundleMedia(sourcePaths, destinationRoot) {
   const aliases = new Map();
   const names = new Map();
 
+  async function registerDependencies(realSource, onDependency) {
+    for (const dependency of await machODependencies(realSource)) {
+      if (isSystemLibrary(dependency)) continue;
+      if (!dependency.startsWith('/')) {
+        throw new Error(`Unsupported non-absolute dependency ${dependency} in ${realSource}`);
+      }
+      const dependencyReal = await realpath(dependency);
+      if (dependencyReal === realSource) continue;
+      aliases.set(dependency, dependencyReal);
+      onDependency?.(dependency);
+      await addRecord(dependency);
+    }
+  }
+
   async function addRecord(sourcePath) {
     const realSource = await realpath(sourcePath);
     const existing = records.get(realSource);
@@ -314,18 +336,7 @@ async function bundleMedia(sourcePaths, destinationRoot) {
     records.set(realSource, record);
     aliases.set(sourcePath, realSource);
     aliases.set(realSource, realSource);
-
-    for (const dependency of await machODependencies(realSource)) {
-      if (isSystemLibrary(dependency)) continue;
-      if (!dependency.startsWith('/')) {
-        throw new Error(`Unsupported non-absolute dependency ${dependency} in ${realSource}`);
-      }
-      const dependencyReal = await realpath(dependency);
-      if (dependencyReal === realSource) continue;
-      aliases.set(dependency, dependencyReal);
-      record.dependencies.push(dependency);
-      await addRecord(dependency);
-    }
+    await registerDependencies(realSource, (dependency) => record.dependencies.push(dependency));
     return record;
   }
 
@@ -336,16 +347,7 @@ async function bundleMedia(sourcePaths, destinationRoot) {
     executableRecords.push(record);
     aliases.set(sourcePath, realSource);
     aliases.set(realSource, realSource);
-    for (const dependency of await machODependencies(realSource)) {
-      if (isSystemLibrary(dependency)) continue;
-      if (!dependency.startsWith('/')) {
-        throw new Error(`Unsupported non-absolute dependency ${dependency} in ${realSource}`);
-      }
-      const dependencyReal = await realpath(dependency);
-      if (dependencyReal === realSource) continue;
-      aliases.set(dependency, dependencyReal);
-      await addRecord(dependency);
-    }
+    await registerDependencies(realSource);
   }
 
   for (const record of records.values()) {
@@ -418,6 +420,12 @@ async function bundleMedia(sourcePaths, destinationRoot) {
 }
 
 async function main() {
+  if (!targetArchitecture) {
+    throw new Error(`Unsupported packaging architecture: ${process.arch}`);
+  }
+  if (!existsSync(join(distDir, 'cli', 'main.js'))) {
+    throw new Error('Run npm run build before packaging.');
+  }
   const packageJson = JSON.parse(await readFile(join(projectRoot, 'package.json'), 'utf8'));
   await copyCompiledApp(packageJson.version);
   await bundleAppIcon();
@@ -462,4 +470,6 @@ async function main() {
   if (identity === '-') console.log('Signed ad hoc; use WHIM_CODESIGN_IDENTITY for distribution signing.');
 }
 
-await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main();
+}
