@@ -28,7 +28,7 @@ configureElectronRuntime();
 
 type ProgressInput = EncodeProgress | { stage: 'ffmpeg' };
 
-function progressLabel(progress: ProgressInput): { label: string; percent: number } {
+export function progressLabel(progress: ProgressInput): { label: string; percent: number } {
   switch (progress.stage) {
     case 'ffmpeg':
       return { label: 'Preparing Whim-managed FFmpeg.', percent: 5 };
@@ -55,12 +55,13 @@ function progressLabel(progress: ProgressInput): { label: string; percent: numbe
   }
 }
 
-function preventExternalNavigation(
+export function preventExternalNavigation(
   contents: WebContents,
-  origin: string,
+  allowedOrigin: string | undefined,
   onFailure: (error: Error) => void,
 ): void {
-  const allowed = (url: string): boolean => url === origin || url.startsWith(`${origin}/`);
+  const allowed = (url: string): boolean =>
+    allowedOrigin !== undefined && (url === allowedOrigin || url.startsWith(`${allowedOrigin}/`));
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', (event, url) => {
     if (!allowed(url)) event.preventDefault();
@@ -91,20 +92,24 @@ async function runJob(config: WhimJobConfig): Promise<void> {
   let backend: ElectronCaptureBackend | undefined;
   const coordinator = new RequestCoordinator();
   const abortController = new AbortController();
-  let closeRequested = false;
+  let exitCode = 1;
+  let cancelRequested = false;
   let cleaningUp = false;
   let jobStarted = false;
 
-  const requestClose = (): void => {
+  const requestClose = (message = 'The Whim window was closed.', code = 130): void => {
     if (cleaningUp) return;
-    closeRequested = true;
-    const error = new Error('The Whim window was closed.');
+    if (!cancelRequested) {
+      cancelRequested = true;
+      exitCode = code;
+    }
+    const error = new Error(message);
     abortController.abort(error);
     backend?.fail(error);
     coordinator.cancel(error);
   };
-  const onSigint = (): void => requestClose();
-  const onSigterm = (): void => requestClose();
+  const onSigint = (): void => requestClose('The Whim job was interrupted.', 130);
+  const onSigterm = (): void => requestClose('The Whim job was terminated.', 130);
 
   const updateProgress = (progress: ProgressInput): void => {
     const { label, percent } = progressLabel(progress);
@@ -172,9 +177,9 @@ async function runJob(config: WhimJobConfig): Promise<void> {
     captureView.setBounds(layout.captureView);
     progressView.setBounds(layout.progressView);
     captureView.webContents.setAudioMuted(true);
-    window.on('closed', requestClose);
+    window.on('closed', () => requestClose('The Whim window was closed.', 130));
     window.on('resize', () => {
-      if (jobStarted) requestClose();
+      if (jobStarted) requestClose('The Whim window was resized during encoding.', 1);
     });
     process.once('SIGINT', onSigint);
     process.once('SIGTERM', onSigterm);
@@ -184,7 +189,8 @@ async function runJob(config: WhimJobConfig): Promise<void> {
     preventExternalNavigation(captureView.webContents, server.origin, (error) =>
       captureBackend.fail(error),
     );
-    preventExternalNavigation(progressView.webContents, server.origin, () => undefined);
+    // The progress view loads a self-contained data URL and must never navigate away.
+    preventExternalNavigation(progressView.webContents, undefined, () => undefined);
 
     const progressUrl = `data:text/html;charset=utf-8,${encodeURIComponent(createProgressHtml())}`;
     await Promise.all([
@@ -224,7 +230,7 @@ async function runJob(config: WhimJobConfig): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Whim: ${message}`);
     await cleanup();
-    app.exit(closeRequested ? 130 : 1);
+    app.exit(cancelRequested ? exitCode : 1);
   }
 }
 

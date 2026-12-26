@@ -4,10 +4,9 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  WHIM_BUNDLED_RUNTIME_ENV,
-  WHIM_BUNDLED_RUNTIME_VALUE,
   WHIM_HELPER_ENV,
   WHIM_HELPER_VALUE,
+  isBundledRuntimeEnv,
 } from '../shared/bundle.js';
 import { serializeJobConfig } from '../shared/job.js';
 import type { EncodeOptions } from './args.js';
@@ -15,7 +14,7 @@ import type { CliIo } from './index.js';
 import { CliExitError } from './exit.js';
 
 function electronBinary(): string {
-  if (process.env[WHIM_BUNDLED_RUNTIME_ENV] === WHIM_BUNDLED_RUNTIME_VALUE) {
+  if (isBundledRuntimeEnv()) {
     // A packaged launcher starts this file through Electron's Node mode, so
     // process.execPath is the app's own Electron executable.
     if (process.execPath && existsSync(process.execPath)) return process.execPath;
@@ -44,8 +43,7 @@ export async function encodeWithElectron(options: EncodeOptions, io: CliIo): Pro
     throw new Error('Whim encoding is currently supported only on macOS.');
   }
   const cwd = resolve(io.cwd);
-  const bundledRuntime =
-    process.env[WHIM_BUNDLED_RUNTIME_ENV] === WHIM_BUNDLED_RUNTIME_VALUE;
+  const bundledRuntime = isBundledRuntimeEnv();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     WHIM_JOB_CONFIG: serializeJobConfig({ cwd, options }),

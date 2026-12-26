@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { WHIM_BUNDLED_RUNTIME_ENV, WHIM_BUNDLED_RUNTIME_VALUE } from '../shared/bundle.js';
+import { isBundledRuntimeEnv } from '../shared/bundle.js';
 import { FfmpegSourceManager } from './manager.js';
 import {
   DEFAULT_FFMPEG_VERSION,
@@ -25,7 +25,7 @@ export function isBundledRuntime(
   resourcesPath: string | undefined = process.resourcesPath,
   packaged = false,
 ): boolean {
-  if (packaged || env[WHIM_BUNDLED_RUNTIME_ENV] === WHIM_BUNDLED_RUNTIME_VALUE) return true;
+  if (packaged || isBundledRuntimeEnv(env)) return true;
   return Boolean(
     resourcesPath &&
       existsSync(join(resourcesPath, 'ffmpeg-media', DEFAULT_FFMPEG_VERSION, 'build.json')),

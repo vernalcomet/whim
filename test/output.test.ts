@@ -57,6 +57,15 @@ describe('output layout', () => {
     } finally {
       await discardOutputStaging(staging);
     }
+
+    const second = await createOutputStaging(cwd, layout);
+    try {
+      await writeFile(second.payloadPath, 'newer');
+      await expect(commitOutput(second, false)).rejects.toBeInstanceOf(OutputExistsError);
+      await expect(readFile(layout.path, 'utf8')).resolves.toBe('new');
+    } finally {
+      await discardOutputStaging(second);
+    }
   });
 
   it('replaces a complete PNG sequence only with overwrite', async () => {

@@ -1,7 +1,8 @@
 import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { extname, join, relative, resolve, sep } from 'node:path';
+import { isPathInside } from '../shared/paths.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -42,11 +43,6 @@ function sendText(response: ServerResponse, status: number, text: string): void 
     'X-Content-Type-Options': 'nosniff',
   });
   response.end(text);
-}
-
-function isInside(root: string, candidate: string): boolean {
-  const relation = relative(root, candidate);
-  return relation === '' || (!relation.startsWith(`..${sep}`) && relation !== '..' && !isAbsolute(relation));
 }
 
 function parseRange(header: string | undefined, size: number): { start: number; end: number } | undefined | 'invalid' {
@@ -107,7 +103,7 @@ async function serveFile(
 
   let relativePath = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
   const candidate = resolve(rootDir, relativePath);
-  if (!isInside(rootDir, candidate)) {
+  if (!isPathInside(rootDir, candidate)) {
     sendText(response, 403, 'Forbidden');
     return;
   }
@@ -120,7 +116,7 @@ async function serveFile(
     sendText(response, 404, 'Not found');
     return;
   }
-  if (!isInside(realRoot, realCandidate)) {
+  if (!isPathInside(realRoot, realCandidate)) {
     sendText(response, 403, 'Forbidden');
     return;
   }
@@ -130,7 +126,7 @@ async function serveFile(
     const indexPath = join(realCandidate, 'index.html');
     try {
       const realIndex = await realpath(indexPath);
-      if (!isInside(realRoot, realIndex)) {
+      if (!isPathInside(realRoot, realIndex)) {
         sendText(response, 403, 'Forbidden');
         return;
       }

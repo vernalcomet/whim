@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
+import { isPathInside } from '../shared/paths.js';
 
 export const FFMPEG_OFFICIAL_ORIGIN = 'https://ffmpeg.org';
 export const DEFAULT_FFMPEG_VERSION = '9.1';
@@ -49,10 +50,8 @@ export function createManagedFfmpegPaths(
 }
 
 export function assertPathInside(parent: string, candidate: string, label: string): void {
-  const parentPath = resolve(parent);
   const candidatePath = resolve(candidate);
-  const relation = relative(parentPath, candidatePath);
-  if (relation === '..' || relation.startsWith(`..${sep}`) || isAbsolute(relation)) {
+  if (!isPathInside(parent, candidatePath)) {
     throw new Error(`${label} is outside the managed FFmpeg directory: ${candidatePath}`);
   }
 }

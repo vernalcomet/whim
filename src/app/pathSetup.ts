@@ -3,7 +3,6 @@ import { constants } from 'node:fs';
 import {
   chmod,
   copyFile,
-  lstat,
   mkdir,
   readFile,
   rename,
@@ -13,6 +12,7 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { WHIM_BUNDLED_RUNTIME_ENV, WHIM_BUNDLED_RUNTIME_VALUE } from '../shared/bundle.js';
+import { pathExists } from '../shared/paths.js';
 
 export interface PathSetupOptions {
   homeDir: string;
@@ -65,16 +65,6 @@ function pathLine(homeDir: string, binDir: string, shell: string): string {
   return `export PATH=${shellQuote(binDir)}:"$PATH"`;
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
-}
-
 async function readIfExists(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, 'utf8');
@@ -114,7 +104,7 @@ export async function isWhimCommandPresent(
   homeDir: string,
   binDir = join(homeDir, '.local', 'bin'),
 ): Promise<boolean> {
-  return exists(join(binDir, 'whim'));
+  return pathExists(join(binDir, 'whim'));
 }
 
 /**
@@ -126,7 +116,7 @@ export async function setupWhimPath(options: PathSetupOptions): Promise<PathSetu
   const binDir = resolve(options.binDir ?? join(homeDir, '.local', 'bin'));
   const commandPath = join(binDir, 'whim');
   const profilePath = profilePathForShell(homeDir, options.shell);
-  if (await exists(commandPath)) {
+  if (await pathExists(commandPath)) {
     return { changed: false, commandPath, profilePath, reason: 'already-exists' };
   }
 

@@ -19,6 +19,7 @@ import {
   isWhimCancelledError,
   throwIfCancelled,
 } from '../shared/cancellation.js';
+import { pathExists } from '../shared/paths.js';
 import { withHomebrewBuildTools } from './environment.js';
 import {
   DEFAULT_FFMPEG_VERSION,
@@ -147,15 +148,6 @@ export const runCommand: CommandRunner = (command, args, options) => {
     if (signal?.aborted) onAbort();
   });
 };
-
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function runChecked(
   run: CommandRunner,
@@ -356,7 +348,7 @@ export class FfmpegSourceManager {
         signal,
       );
       const sourceDir = join(extractDir, `ffmpeg-${this.version}`);
-      if (!(await pathExists(sourceDir))) {
+      if (!(await pathExists(sourceDir, true))) {
         throw new FfmpegBuildError('The FFmpeg archive did not contain the expected source directory.');
       }
 
@@ -406,7 +398,7 @@ export class FfmpegSourceManager {
       await rm(workDir, { recursive: true, force: true });
 
       throwIfCancelled(signal);
-      if (await pathExists(this.paths.rootDir)) {
+      if (await pathExists(this.paths.rootDir, true)) {
         backupRoot = join(this.cacheRoot, `.backup-${this.version}-${randomUUID()}`);
         await rename(this.paths.rootDir, backupRoot);
       }
@@ -424,9 +416,9 @@ export class FfmpegSourceManager {
       return this.paths;
     } finally {
       await rm(stagingRoot, { recursive: true, force: true });
-      if (backupRoot && (await pathExists(backupRoot))) {
+      if (backupRoot && (await pathExists(backupRoot, true))) {
         // A failed replacement must not discard the previous installation.
-        if (!(await pathExists(this.paths.rootDir))) {
+        if (!(await pathExists(this.paths.rootDir, true))) {
           await rename(backupRoot, this.paths.rootDir);
         }
       }

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rename, rm, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { OutputFormat } from '../cli/args.js';
 import { frameCount, frameFileName } from '../shared/frames.js';
+import { pathExists } from '../shared/paths.js';
 
 export type OutputLayout =
   | { kind: 'file'; path: string; extension: string }
@@ -41,12 +42,8 @@ export function sequenceFilePath(layout: OutputLayout, frame: number): string {
 }
 
 export async function assertOutputWritable(layout: OutputLayout, overwrite: boolean): Promise<void> {
-  try {
-    await lstat(layout.path);
-    if (!overwrite) throw new OutputExistsError(layout.path);
-  } catch (error) {
-    if (error instanceof OutputExistsError) throw error;
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  if ((await pathExists(layout.path)) && !overwrite) {
+    throw new OutputExistsError(layout.path);
   }
 }
 
@@ -78,25 +75,30 @@ export async function createOutputStaging(
   return { layout, rootDir, payloadPath };
 }
 
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
-}
-
 /**
  * Replace the destination only after the complete staged output is available.
- * An existing destination is moved aside first and restored if rename fails.
+ * Single files without overwrite use an exclusive hard link to avoid TOCTOU
+ * overwrites; existing destinations replaced with overwrite are moved aside
+ * first and restored if rename fails.
  */
 export async function commitOutput(
   staging: OutputStaging,
   overwrite: boolean,
 ): Promise<void> {
   const destination = staging.layout.path;
+  if (!overwrite && staging.layout.kind === 'file') {
+    try {
+      await link(staging.payloadPath, destination);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new OutputExistsError(destination);
+      }
+      throw error;
+    }
+    await unlink(staging.payloadPath).catch(() => undefined);
+    return;
+  }
+
   const destinationExists = await pathExists(destination);
   if (destinationExists && !overwrite) {
     throw new OutputExistsError(destination);
@@ -104,24 +106,19 @@ export async function commitOutput(
 
   const backupPath = join(dirname(destination), `.whim-backup-${randomUUID()}`);
   let backedUp = false;
-  let installed = false;
   try {
     if (destinationExists) {
       await rename(destination, backupPath);
       backedUp = true;
     }
     await rename(staging.payloadPath, destination);
-    installed = true;
   } catch (error) {
-    if (installed) {
-      await rm(destination, { recursive: true, force: true });
-    }
     if (backedUp && (await pathExists(backupPath))) {
       await rename(backupPath, destination);
     }
     throw error;
   }
-  if (installed && backedUp) {
+  if (backedUp) {
     // The new output is already committed. A stale backup must not trigger a
     // rollback or make a successful encode look like a failure.
     await rm(backupPath, { recursive: true, force: true }).catch(() => undefined);
