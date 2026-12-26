@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import {
   chmod,
@@ -210,9 +210,49 @@ async function bundleAppIcon() {
   }
 }
 
+async function runElectronInstaller(installScript) {
+  await new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [installScript], {
+      cwd: projectRoot,
+      stdio: 'inherit',
+    });
+    child.once('error', reject);
+    child.once('exit', (code, signal) => {
+      if (code === 0) {
+        resolvePromise();
+      } else if (signal) {
+        reject(new Error(`Electron installer exited with signal ${signal}.`));
+      } else {
+        reject(new Error(`Electron installer exited with code ${code ?? 'unknown'}.`));
+      }
+    });
+  });
+}
+
+async function ensureElectronApp() {
+  const electronPackageDir = join(projectRoot, 'node_modules', 'electron');
+  const electronApp = join(electronPackageDir, 'dist', 'Electron.app');
+  if (existsSync(electronApp)) return electronApp;
+
+  // Recent Electron versions do not run a postinstall script, so npm install
+  // leaves dist/Electron.app absent until the installer or Electron CLI runs.
+  const installScript = join(electronPackageDir, 'install.js');
+  if (!existsSync(installScript)) {
+    throw new Error('Electron package is missing. Run npm install.');
+  }
+
+  console.log('Electron.app is missing; installing Electron runtime...');
+  await runElectronInstaller(installScript);
+  if (!existsSync(electronApp)) {
+    throw new Error(
+      'Electron.app is still missing after running Electron installer. Try npx install-electron --no.',
+    );
+  }
+  return electronApp;
+}
+
 async function copyCompiledApp(version) {
-  const electronApp = join(projectRoot, 'node_modules', 'electron', 'dist', 'Electron.app');
-  if (!existsSync(electronApp)) throw new Error('Electron.app is missing. Run npm install.');
+  const electronApp = await ensureElectronApp();
   await rm(outputApp, { recursive: true, force: true });
   await mkdir(join(outputApp, '..'), { recursive: true });
   await cp(electronApp, outputApp, {
