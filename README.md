@@ -66,7 +66,3 @@ npm install
 npm run build
 npm test
 ```
-
-The design specification is stored outside this Git repository at:
-
-`/Users/vernalcomet/Obsidian/Whim/v0.1.0/設計仕様.md`
