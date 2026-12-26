@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -72,5 +73,79 @@ describe('Whim local server', () => {
     const server = await startWhimServer({ rootDir: root });
     cleanups.push(server.close);
     expect((await fetch(`${server.origin}/link.txt`)).status).toBe(403);
+  });
+
+  it('keeps doctype first when injecting client script without a closing head tag', async () => {
+    const root = await fixture();
+    await writeFile(
+      join(root, 'index.html'),
+      '<!doctype html><html><!-- /__whim/client.js --><div>Hi</div></html>',
+    );
+    const server = await startWhimServer({
+      rootDir: root,
+      clientScript: 'window.__whimClient = true;',
+    });
+    cleanups.push(server.close);
+    const html = await (await fetch(`${server.origin}/`)).text();
+    expect(html.startsWith('<!doctype html><html><script src="/__whim/client.js"></script>')).toBe(
+      true,
+    );
+  });
+
+  it('does not duplicate the client script tag when already present', async () => {
+    const root = await fixture();
+    await writeFile(
+      join(root, 'index.html'),
+      '<!doctype html><html><head><script src="/__whim/client.js"></script></head></html>',
+    );
+    const server = await startWhimServer({
+      rootDir: root,
+      clientScript: 'window.__whimClient = true;',
+    });
+    cleanups.push(server.close);
+    const html = await (await fetch(`${server.origin}/`)).text();
+    expect(html.match(/\/__whim\/client\.js/g)).toHaveLength(1);
+  });
+
+  it('serves directory index.html when the directory name contains a percent sign', async () => {
+    const root = await fixture();
+    await mkdir(join(root, '100%'));
+    await writeFile(join(root, '100%', 'index.html'), '<h1>Percent</h1>');
+    await writeFile(join(root, 'PAGE.HTML'), '<h1>Upper</h1>');
+    const server = await startWhimServer({
+      rootDir: root,
+      clientScript: 'window.__whimClient = true;',
+    });
+    cleanups.push(server.close);
+    const percentRes = await fetch(`${server.origin}/100%25/`);
+    expect(percentRes.status).toBe(200);
+    expect(await percentRes.text()).toContain('<h1>Percent</h1>');
+    const upperRes = await fetch(`${server.origin}/PAGE.HTML`);
+    expect(upperRes.status).toBe(200);
+    expect(upperRes.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('rejects requests with an unexpected Host header', async () => {
+    const root = await fixture();
+    const server = await startWhimServer({ rootDir: root });
+    cleanups.push(server.close);
+    const url = new URL(server.origin);
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: url.hostname,
+          port: url.port,
+          path: '/',
+          headers: { Host: 'evil.example' },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(status).toBe(403);
   });
 });

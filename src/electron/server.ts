@@ -61,6 +61,31 @@ function parseRange(header: string | undefined, size: number): { start: number; 
   return { start, end: Math.min(end, size - 1) };
 }
 
+const CLIENT_SCRIPT_PATH = '/__whim/client.js';
+const CLIENT_SCRIPT_TAG = `<script src="${CLIENT_SCRIPT_PATH}"></script>`;
+const CLIENT_SCRIPT_PATTERN = /<script\b[^>]*\bsrc\s*=\s*(?:"\/__whim\/client\.js"|'\/__whim\/client\.js'|\/__whim\/client\.js)(?=[\s/>])/i;
+
+function injectClientScript(original: string): string {
+  const withoutComments = original.replace(/<!--[\s\S]*?-->/g, '');
+  if (CLIENT_SCRIPT_PATTERN.test(withoutComments)) return original;
+
+  const headClose = /<\/head\s*>/i.exec(original);
+  if (headClose) {
+    return `${original.slice(0, headClose.index)}${CLIENT_SCRIPT_TAG}${original.slice(headClose.index)}`;
+  }
+  const htmlOpen = /<html\b[^>]*>/i.exec(original);
+  if (htmlOpen) {
+    const insertAt = htmlOpen.index + htmlOpen[0].length;
+    return `${original.slice(0, insertAt)}${CLIENT_SCRIPT_TAG}${original.slice(insertAt)}`;
+  }
+  const doctype = /<!doctype\b[^>]*>/i.exec(original);
+  if (doctype) {
+    const insertAt = doctype.index + doctype[0].length;
+    return `${original.slice(0, insertAt)}${CLIENT_SCRIPT_TAG}${original.slice(insertAt)}`;
+  }
+  return `${CLIENT_SCRIPT_TAG}${original}`;
+}
+
 async function serveFile(
   request: IncomingMessage,
   response: ServerResponse,
@@ -80,7 +105,7 @@ async function serveFile(
     return;
   }
 
-  const relativePath = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
+  let relativePath = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
   const candidate = resolve(rootDir, relativePath);
   if (!isInside(rootDir, candidate)) {
     sendText(response, 403, 'Forbidden');
@@ -104,32 +129,36 @@ async function serveFile(
   if (info.isDirectory()) {
     const indexPath = join(realCandidate, 'index.html');
     try {
-      info = await stat(indexPath);
-      return serveFile(request, response, realRoot, relative(realRoot, indexPath), clientScript);
+      const realIndex = await realpath(indexPath);
+      if (!isInside(realRoot, realIndex)) {
+        sendText(response, 403, 'Forbidden');
+        return;
+      }
+      const indexInfo = await stat(realIndex);
+      if (!indexInfo.isFile()) {
+        sendText(response, 404, 'Not found');
+        return;
+      }
+      realCandidate = realIndex;
+      info = indexInfo;
+      relativePath = relative(realRoot, realIndex).replaceAll(sep, '/');
     } catch {
       sendText(response, 404, 'Not found');
       return;
     }
-  }
-  if (!info.isFile()) {
+  } else if (!info.isFile()) {
     sendText(response, 404, 'Not found');
     return;
   }
 
+  const extension = extname(realCandidate).toLowerCase();
   const isIndexHtml =
     clientScript !== undefined &&
-    extname(realCandidate).toLowerCase() === '.html' &&
+    extension === '.html' &&
     (relativePath === 'index.html' || relativePath.endsWith('/index.html'));
   if (isIndexHtml) {
     const original = await readFile(realCandidate, 'utf8');
-    const script = '<script src="/__whim/client.js"></script>';
-    const headIndex = original.toLowerCase().indexOf('</head>');
-    const html = original.includes('/__whim/client.js')
-      ? original
-      : headIndex >= 0
-        ? `${original.slice(0, headIndex)}${script}${original.slice(headIndex)}`
-        : `${script}${original}`;
-    const body = Buffer.from(html, 'utf8');
+    const body = Buffer.from(injectClientScript(original), 'utf8');
     response.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Length': body.byteLength,
@@ -150,11 +179,11 @@ async function serveFile(
   const end = range?.end ?? info.size - 1;
   const length = info.size === 0 ? 0 : end - start + 1;
   const headers: Record<string, string | number> = {
-    'Content-Type': MIME_TYPES[extname(realCandidate).toLowerCase()] ?? 'application/octet-stream',
+    'Content-Type': MIME_TYPES[extension] ?? 'application/octet-stream',
     'Content-Length': length,
     'Accept-Ranges': 'bytes',
     'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': extname(realCandidate) === '.html' ? 'no-store' : 'public, max-age=0',
+    'Cache-Control': extension === '.html' ? 'no-store' : 'public, max-age=0',
   };
   if (range) headers['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
   response.writeHead(range ? 206 : 200, headers);
@@ -169,8 +198,13 @@ async function serveFile(
 
 export async function startWhimServer(options: WhimServerOptions): Promise<WhimServer> {
   const rootDir = await realpath(resolve(options.rootDir));
+  let expectedHost = '';
   const server: Server = createServer((request, response) => {
     void (async () => {
+      if (request.headers.host && request.headers.host.toLowerCase() !== expectedHost) {
+        sendText(response, 403, 'Forbidden');
+        return;
+      }
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         sendText(response, 405, 'Method not allowed');
         return;
@@ -220,9 +254,10 @@ export async function startWhimServer(options: WhimServerOptions): Promise<WhimS
   if (address === null || typeof address === 'string') {
     throw new Error('Whim server did not bind to a TCP port.');
   }
+  expectedHost = `127.0.0.1:${address.port}`;
 
   return {
-    origin: `http://127.0.0.1:${address.port}`,
+    origin: `http://${expectedHost}`,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
