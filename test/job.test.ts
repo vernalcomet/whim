@@ -131,7 +131,18 @@ async function fixture(hasAudio = false) {
     if (command.endsWith('/ffmpeg')) {
       const outputPath = args.at(-1);
       if (!outputPath) throw new Error('Missing fake output path');
-      await writeFile(outputPath, args.includes('-update') ? png(320, 180, 2) : Buffer.from('video'));
+      if (outputPath.endsWith('%04d.png')) {
+        const startIdx = args.lastIndexOf('-start_number');
+        const framesIdx = args.indexOf('-frames:v');
+        const startFrame = Number(args[startIdx + 1]);
+        const count = Number(args[framesIdx + 1]);
+        for (let i = 0; i < count; i += 1) {
+          const fileName = `${String(startFrame + i).padStart(4, '0')}.png`;
+          await writeFile(outputPath.replace('%04d.png', fileName), png(320, 180, 2));
+        }
+      } else {
+        await writeFile(outputPath, args.includes('-update') ? png(320, 180, 2) : Buffer.from('video'));
+      }
     }
     return { code: 0, stdout: '', stderr: '' };
   };
@@ -164,11 +175,20 @@ async function fixture(hasAudio = false) {
 describe('encode job', () => {
   it('writes original-numbered PNG sequences and composites non-alpha output', async () => {
     const { cwd, calls, dependencies } = await fixture();
-    const result = await executeEncodeJob(jobOptions(), cwd, dependencies);
+    const progress: Array<{ stage: string; current?: number; total?: number }> = [];
+    const result = await executeEncodeJob(jobOptions(), cwd, {
+      ...dependencies,
+      onProgress: (entry) => progress.push(entry),
+    });
     expect(result.outputPath).toBe(join(cwd, 'frames'));
     await expect(readdir(result.outputPath)).resolves.toEqual(['0030.png', '0031.png']);
     expect(calls.some((call) => call.args.includes('color=c=0x000000:s=320x180:r=1'))).toBe(true);
-    expect(calls.some((call) => call.command.endsWith('/ffmpeg'))).toBe(true);
+    expect(calls.filter((call) => call.command.endsWith('/ffmpeg'))).toHaveLength(1);
+    expect(progress.filter((entry) => entry.stage === 'capture')).toEqual([
+      { stage: 'capture', current: 0, total: 2 },
+      { stage: 'capture', current: 1, total: 2 },
+      { stage: 'capture', current: 2, total: 2 },
+    ]);
   });
 
   it('warns and ignores audio for PNG output', async () => {

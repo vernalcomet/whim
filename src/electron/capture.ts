@@ -203,7 +203,11 @@ export class CaptureSession {
     return this.audio;
   }
 
-  async captureRange(startFrame: number, endFrame: number): Promise<CaptureResult> {
+  async captureRange(
+    startFrame: number,
+    endFrame: number,
+    onProgress?: (current: number, total: number) => void,
+  ): Promise<CaptureResult> {
     if (!this.geometry) throw new Error('Capture session has not been initialized.');
     if (
       !Number.isSafeInteger(startFrame) ||
@@ -214,9 +218,11 @@ export class CaptureSession {
       throw new Error('Invalid capture frame range.');
     }
     await mkdir(this.options.outputDir, { recursive: true });
+    const total = endFrame - startFrame + 1;
     const files: string[] = [];
     for (let frame = startFrame; frame <= endFrame; frame += 1) {
       files.push(await this.captureFrame(frame));
+      onProgress?.(files.length, total);
     }
     return { files, geometry: this.geometry, audio: this.audio };
   }

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildVideoEncodeArgs, FfmpegEncodeError, runFfmpeg } from '../src/ffmpeg/encode.js';
+import {
+  buildPngSequenceEncodeArgs,
+  buildVideoEncodeArgs,
+  FfmpegEncodeError,
+  runFfmpeg,
+} from '../src/ffmpeg/encode.js';
 import { createManagedFfmpegPaths } from '../src/ffmpeg/source.js';
 
 const base = {
@@ -37,6 +42,22 @@ describe('FFmpeg command construction', () => {
     expect(args).toContain('apad');
     expect(args).toContain('-y');
     expect(args.indexOf('-ss')).toBeLessThan(args.indexOf('/tmp/audio.wav'));
+  });
+
+  it('builds a single FFmpeg command for non-alpha PNG sequences', () => {
+    const args = buildPngSequenceEncodeArgs({
+      framesPattern: '/tmp/frames/%04d.png',
+      outputPattern: '/tmp/out/%04d.png',
+      startFrame: 10,
+      frameCount: 5,
+      width: 320,
+      height: 180,
+    });
+    expect(args).toContain('color=c=0x000000:s=320x180:r=1');
+    expect(args).toContain('[0:v][1:v]overlay=shortest=1,format=rgb24[v]');
+    expect(args).toContain('10');
+    expect(args).toContain('5');
+    expect(args.at(-1)).toBe('/tmp/out/%04d.png');
   });
 });
 

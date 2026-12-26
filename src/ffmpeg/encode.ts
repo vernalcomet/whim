@@ -138,6 +138,15 @@ export interface PngEncodeOptions {
   height: number;
 }
 
+export interface PngSequenceEncodeOptions {
+  framesPattern: string;
+  outputPattern: string;
+  startFrame: number;
+  frameCount: number;
+  width: number;
+  height: number;
+}
+
 /** Composite one captured RGBA PNG over pure black for non-alpha PNG output. */
 export function buildPngEncodeArgs(options: PngEncodeOptions): string[] {
   if (
@@ -168,6 +177,46 @@ export function buildPngEncodeArgs(options: PngEncodeOptions): string[] {
     '-update',
     '1',
     options.outputPath,
+  ];
+}
+
+/** Composite a range of captured PNG frames over pure black in one FFmpeg run. */
+export function buildPngSequenceEncodeArgs(options: PngSequenceEncodeOptions): string[] {
+  if (
+    !Number.isInteger(options.width) ||
+    !Number.isInteger(options.height) ||
+    options.width <= 0 ||
+    options.height <= 0
+  ) {
+    throw new FfmpegEncodeError('PNG dimensions must be positive integers.');
+  }
+  if (!Number.isSafeInteger(options.frameCount) || options.frameCount <= 0) {
+    throw new FfmpegEncodeError('Frame count must be a positive integer.');
+  }
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-n',
+    '-f',
+    'lavfi',
+    '-i',
+    `color=c=0x000000:s=${options.width}x${options.height}:r=1`,
+    '-framerate',
+    '1',
+    '-start_number',
+    String(options.startFrame),
+    '-i',
+    options.framesPattern,
+    '-filter_complex',
+    '[0:v][1:v]overlay=shortest=1,format=rgb24[v]',
+    '-map',
+    '[v]',
+    '-start_number',
+    String(options.startFrame),
+    '-frames:v',
+    String(options.frameCount),
+    options.outputPattern,
   ];
 }
 

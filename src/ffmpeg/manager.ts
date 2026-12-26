@@ -5,6 +5,7 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   rename,
   rm,
@@ -223,6 +224,34 @@ async function downloadOfficialFile(
     }
   }
 
+  if (response.body) {
+    const reader = response.body.getReader();
+    const hash = createHash('sha256');
+    const handle = await open(destination, 'wx');
+    let totalBytes = 0;
+    try {
+      while (true) {
+        throwIfCancelled(signal);
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_DOWNLOAD_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          throw new FfmpegBuildError(`FFmpeg download is too large: ${url}`);
+        }
+        hash.update(value);
+        await handle.write(value);
+      }
+      throwIfCancelled(signal);
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      await rm(destination, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    await handle.close();
+    return hash.digest('hex');
+  }
+
   const data = Buffer.from(await response.arrayBuffer());
   throwIfCancelled(signal);
   if (data.byteLength > MAX_DOWNLOAD_BYTES) {
@@ -232,10 +261,19 @@ async function downloadOfficialFile(
   return createHash('sha256').update(data).digest('hex');
 }
 
-async function isUsableBuild(paths: ManagedFfmpegPaths, version: string): Promise<boolean> {
+function sameStringArray(a: unknown, b: readonly string[]): boolean {
+  return Array.isArray(a) && a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+async function isUsableBuild(
+  paths: ManagedFfmpegPaths,
+  version: string,
+  configureArgs: readonly string[],
+): Promise<boolean> {
   try {
     const marker = JSON.parse(await readFile(paths.markerPath, 'utf8')) as Partial<BuildMarker>;
     if (marker.version !== version) return false;
+    if (!sameStringArray(marker.configureArgs, configureArgs)) return false;
     await stat(paths.ffmpegPath);
     await stat(paths.ffprobePath);
     return true;
@@ -269,7 +307,7 @@ export class FfmpegSourceManager {
 
   async ensureBuilt(signal?: AbortSignal): Promise<ManagedFfmpegPaths> {
     throwIfCancelled(signal);
-    if (await isUsableBuild(this.paths, this.version)) {
+    if (await isUsableBuild(this.paths, this.version, this.configureArgs)) {
       throwIfCancelled(signal);
       assertManagedFfmpegBinary(this.paths.ffmpegPath, this.paths);
       assertManagedFfmpegBinary(this.paths.ffprobePath, this.paths);

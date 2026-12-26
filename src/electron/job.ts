@@ -1,10 +1,10 @@
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { EncodeOptions } from '../cli/args.js';
 import { throwIfCancelled } from '../shared/cancellation.js';
 import { frameCount, frameFileName } from '../shared/frames.js';
-import { readPngHeader } from '../shared/png.js';
+import { readPngHeaderFromFile } from '../shared/png.js';
 import type { ContainerGeometry } from '../shared/protocol.js';
 import { getAudioTiming } from './audio.js';
 import { CaptureSession } from './capture.js';
@@ -20,6 +20,7 @@ import {
 } from './output.js';
 import {
   buildPngEncodeArgs,
+  buildPngSequenceEncodeArgs,
   buildVideoEncodeArgs,
   runFfmpeg,
   type VideoFormat,
@@ -90,7 +91,7 @@ async function validateCapturedFrames(
     if (basename(file) !== frameFileName(frame)) {
       throw new Error(`Captured frame ${frame} has an unexpected file name.`);
     }
-    const header = readPngHeader(await readFile(file));
+    const header = await readPngHeaderFromFile(file);
     if (dimensions && (header.width !== dimensions.width || header.height !== dimensions.height)) {
       throw new Error(`Captured frame ${frame} changed dimensions during the job.`);
     }
@@ -116,12 +117,31 @@ async function writePngOutputs(
   layout: OutputLayout,
   staging: OutputStaging,
   files: readonly string[],
+  startFrame: number,
   format: 'png' | 'alpha-png',
   dimensions: { width: number; height: number },
   ffmpegPaths: ManagedFfmpegPaths,
   run: CommandRunner,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (format === 'png' && layout.kind === 'sequence') {
+    throwIfCancelled(signal);
+    const framesDir = dirname(files[0]);
+    await runFfmpeg(
+      ffmpegPaths,
+      buildPngSequenceEncodeArgs({
+        framesPattern: join(framesDir, '%04d.png'),
+        outputPattern: join(staging.payloadPath, '%04d.png'),
+        startFrame,
+        frameCount: files.length,
+        width: dimensions.width,
+        height: dimensions.height,
+      }),
+      run,
+      signal,
+    );
+  }
+
   for (let index = 0; index < files.length; index += 1) {
     throwIfCancelled(signal);
     const inputPath = files[index];
@@ -130,12 +150,12 @@ async function writePngOutputs(
         ? join(staging.payloadPath, basename(inputPath))
         : staging.payloadPath;
     if (format === 'alpha-png') {
-      const header = readPngHeader(await readFile(inputPath));
+      const header = await readPngHeaderFromFile(inputPath);
       if (!header.hasAlpha) {
         throw new Error('Alpha PNG capture did not preserve an alpha channel.');
       }
       await copyFile(inputPath, destination);
-    } else {
+    } else if (layout.kind === 'file') {
       await runFfmpeg(
         ffmpegPaths,
         buildPngEncodeArgs({
@@ -148,7 +168,7 @@ async function writePngOutputs(
         signal,
       );
     }
-    const outputHeader = readPngHeader(await readFile(destination));
+    const outputHeader = await readPngHeaderFromFile(destination);
     if (outputHeader.width !== dimensions.width || outputHeader.height !== dimensions.height) {
       throw new Error(`Encoded PNG has unexpected dimensions for frame ${index}.`);
     }
@@ -234,9 +254,12 @@ export async function executeEncodeJob(
 
     progress({ stage: 'capture', current: 0, total: expectedCount });
     throwIfCancelled(signal);
-    const captured = await capture.captureRange(options.startFrame, options.endFrame);
+    const captured = await capture.captureRange(
+      options.startFrame,
+      options.endFrame,
+      (current, total) => progress({ stage: 'capture', current, total }),
+    );
     throwIfCancelled(signal);
-    progress({ stage: 'capture', current: expectedCount, total: expectedCount });
     const dimensions = await validateCapturedFrames(
       captured.files,
       options.startFrame,
@@ -249,6 +272,7 @@ export async function executeEncodeJob(
         layout,
         staging,
         captured.files,
+        options.startFrame,
         options.format,
         dimensions,
         dependencies.ffmpegPaths,

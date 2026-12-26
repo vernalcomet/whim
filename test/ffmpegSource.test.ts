@@ -2,7 +2,10 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { FfmpegSourceManager } from '../src/ffmpeg/manager.js';
+import {
+  DEFAULT_FFMPEG_CONFIGURE_ARGS,
+  FfmpegSourceManager,
+} from '../src/ffmpeg/manager.js';
 import {
   assertManagedFfmpegBinary,
   createManagedFfmpegPaths,
@@ -61,7 +64,11 @@ describe('FfmpegSourceManager', () => {
       await writeFile(paths.ffprobePath, 'ffprobe', { mode: 0o755 });
       await writeFile(
         paths.markerPath,
-        JSON.stringify({ version: '9.1', archiveSha256: 'test', configureArgs: [] }),
+        JSON.stringify({
+          version: '9.1',
+          archiveSha256: 'test',
+          configureArgs: DEFAULT_FFMPEG_CONFIGURE_ARGS,
+        }),
       );
       const run = vi.fn();
       const fetch = vi.fn();
@@ -69,6 +76,26 @@ describe('FfmpegSourceManager', () => {
       await expect(manager.ensureBuilt()).resolves.toEqual(paths);
       expect(run).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      await rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rebuilds when configureArgs in build.json do not match', async () => {
+    const cacheRoot = await mkdtemp(join(tmpdir(), 'whim-ffmpeg-test-'));
+    try {
+      const paths = createManagedFfmpegPaths(cacheRoot, '9.1');
+      await mkdir(paths.binDir, { recursive: true });
+      await writeFile(paths.ffmpegPath, 'ffmpeg', { mode: 0o755 });
+      await writeFile(paths.ffprobePath, 'ffprobe', { mode: 0o755 });
+      await writeFile(
+        paths.markerPath,
+        JSON.stringify({ version: '9.1', archiveSha256: 'test', configureArgs: ['--old-flag'] }),
+      );
+      const fetch = vi.fn().mockRejectedValue(new Error('rebuild triggered'));
+      const manager = new FfmpegSourceManager({ cacheRoot, version: '9.1', fetch });
+      await expect(manager.ensureBuilt()).rejects.toThrow(/rebuild triggered/);
+      expect(fetch).toHaveBeenCalledOnce();
     } finally {
       await rm(cacheRoot, { recursive: true, force: true });
     }
