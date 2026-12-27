@@ -18,10 +18,6 @@ export type QualityPreset = (typeof QUALITY_PRESETS)[number];
 
 export const DEFAULT_QUALITY: QualityPreset = 'high';
 
-export type RetinaMode = 0 | 1;
-
-export const DEFAULT_RETINA_MODE: RetinaMode = 0;
-
 export function supportsQualityPreset(format: OutputFormat): boolean {
   return format === 'mp4' || format === 'webm' || format === 'mov' || format === 'alpha-webm';
 }
@@ -33,7 +29,7 @@ export interface EncodeOptions {
   frameRate: number;
   format: OutputFormat;
   quality?: QualityPreset;
-  retinaMode?: RetinaMode;
+  retinaMode: boolean;
   name: string;
   force: boolean;
   overwrite: boolean;
@@ -115,12 +111,6 @@ function parseQuality(value: string): QualityPreset {
   return value as QualityPreset;
 }
 
-function parseRetinaMode(value: string): RetinaMode {
-  if (value === '0') return 0;
-  if (value === '1') return 1;
-  throw new CliUsageError('--retina-mode must be 0 or 1.');
-}
-
 interface ValueResult {
   value: string;
   nextIndex: number;
@@ -169,7 +159,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   let frameRate = 30;
   let format: OutputFormat = 'mp4';
   let quality: QualityPreset | undefined;
-  let retinaMode: RetinaMode | undefined;
+  let retinaMode = false;
   let name = 'out';
   let force = false;
   let overwrite = false;
@@ -230,13 +220,19 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     const option = equalsIndex >= 0 ? token.slice(0, equalsIndex) : token;
     const inlineValue = equalsIndex >= 0 ? token.slice(equalsIndex + 1) : undefined;
 
-    if (option === '--force' || option === '--overwrite') {
+    if (
+      option === '--force' ||
+      option === '--overwrite' ||
+      option === '-r' ||
+      option === '--retina-mode'
+    ) {
       if (inlineValue !== undefined) {
         throw new CliUsageError(`${option} does not take a value.`);
       }
       markSeen(option);
       if (option === '--force') force = true;
-      else overwrite = true;
+      else if (option === '--overwrite') overwrite = true;
+      else retinaMode = true;
       continue;
     }
 
@@ -249,8 +245,6 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       option === '--format' ||
       option === '-q' ||
       option === '--quality' ||
-      option === '-r' ||
-      option === '--retina-mode' ||
       option === '-n' ||
       option === '--name'
     ) {
@@ -273,10 +267,6 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         case '-q':
         case '--quality':
           quality = parseQuality(result.value);
-          break;
-        case '-r':
-        case '--retina-mode':
-          retinaMode = parseRetinaMode(result.value);
           break;
         case '-n':
         case '--name':
@@ -308,7 +298,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       frameRate,
       format,
       ...(quality !== undefined ? { quality } : {}),
-      ...(retinaMode !== undefined ? { retinaMode } : {}),
+      retinaMode,
       name,
       force,
       overwrite,

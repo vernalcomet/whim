@@ -39,6 +39,7 @@ describe('parseArgs', () => {
         containerId: 'mainContent',
         frameRate: 30,
         format: 'mp4',
+        retinaMode: false,
         name: 'out',
         force: false,
         overwrite: false,
@@ -57,7 +58,6 @@ describe('parseArgs', () => {
       '-q',
       'xhigh',
       '-r',
-      '1',
       '-n',
       'clip',
       '--force',
@@ -73,15 +73,15 @@ describe('parseArgs', () => {
         frameRate: 29.97,
         format: 'alpha-webm',
         quality: 'xhigh',
-        retinaMode: 1,
+        retinaMode: true,
         name: 'clip',
         force: true,
         overwrite: true,
       },
     });
-    expect(parseArgs(['-e', '0', '1', '--retina-mode=0'])).toMatchObject({
+    expect(parseArgs(['-e', '0', '1', '--retina-mode'])).toMatchObject({
       type: 'encode',
-      options: { retinaMode: 0 },
+      options: { retinaMode: true },
     });
   });
 
@@ -96,10 +96,10 @@ describe('parseArgs', () => {
     ['-e', '0', '1', '-c', 'a', '--container-id', 'b'],
     ['-e', '0', '1', '-q', 'low', '--quality', 'high'],
     ['-e', '0', '1', '-q', 'lossless'],
-    ['-e', '0', '1', '-r', '0', '--retina-mode', '1'],
-    ['-e', '0', '1', '-r', '2'],
-    ['-e', '0', '1', '-r', 'true'],
-    ['-e', '0', '1', '-r', '1.0'],
+    ['-e', '0', '1', '-r', '--retina-mode'],
+    ['-e', '0', '1', '-r', '0'],
+    ['-e', '0', '1', '-r', '1'],
+    ['-e', '0', '1', '--retina-mode=1'],
     ['-e', '0', '1', '-f', 'png', '-q', 'high'],
     ['-e', '0', '1', '-q', 'low', '-f', 'alpha-png'],
     ['-e', '0', '1', '-f', 'alpha-mov', '-q', 'xhigh'],

@@ -9,6 +9,7 @@ const config = {
     containerId: 'mainContent',
     frameRate: 30,
     format: 'mp4' as const,
+    retinaMode: false,
     name: 'out',
     force: false,
     overwrite: false,
@@ -20,7 +21,7 @@ describe('Electron job configuration', () => {
     expect(parseJobConfig(serializeJobConfig(config))).toEqual(config);
     const withOptions = {
       ...config,
-      options: { ...config.options, quality: 'xhigh' as const, retinaMode: 1 as const },
+      options: { ...config.options, quality: 'xhigh' as const, retinaMode: true },
     };
     expect(parseJobConfig(serializeJobConfig(withOptions))).toEqual(withOptions);
   });

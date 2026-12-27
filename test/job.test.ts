@@ -88,6 +88,7 @@ function jobOptions(overrides: Partial<EncodeOptions> = {}): EncodeOptions {
     containerId: 'mainContent',
     frameRate: 30,
     format: 'png',
+    retinaMode: false,
     name: 'frames',
     force: false,
     overwrite: false,
@@ -280,7 +281,7 @@ describe('encode job', () => {
     expect(created).toBe(false);
   });
 
-  it('rejects 2x Retina captures unless retinaMode is 1', async () => {
+  it('rejects 2x Retina captures unless retinaMode is enabled', async () => {
     const { cwd, dependencies } = await fixture();
     const retinaGeometry = { ...geometry, devicePixelRatio: 2 };
     const createRetinaSession: typeof dependencies.createCaptureSession = (options) => {
@@ -343,7 +344,7 @@ describe('encode job', () => {
     ).rejects.toThrow('retina mode is disabled');
 
     const result = await executeEncodeJob(
-      jobOptions({ startFrame: 1, endFrame: 1, name: 'two', format: 'png', retinaMode: 1 }),
+      jobOptions({ startFrame: 1, endFrame: 1, name: 'two', format: 'png', retinaMode: true }),
       cwd,
       retinaDeps,
     );

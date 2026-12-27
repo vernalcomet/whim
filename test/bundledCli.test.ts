@@ -47,6 +47,7 @@ describe('bundled CLI helper launch', () => {
         containerId: 'mainContent',
         frameRate: 30,
         format: 'png',
+        retinaMode: false,
         name: 'out',
         force: false,
         overwrite: false,
@@ -63,7 +64,7 @@ describe('bundled CLI helper launch', () => {
     expect(options?.env?.WHIM_JOB_CONFIG).toBeTypeOf('string');
   });
 
-  it('omits --force-device-scale-factor=1 when retinaMode is 1', async () => {
+  it('omits --force-device-scale-factor=1 when retinaMode is enabled', async () => {
     vi.stubEnv(WHIM_BUNDLED_RUNTIME_ENV, WHIM_BUNDLED_RUNTIME_VALUE);
     vi.stubEnv('ELECTRON_RUN_AS_NODE', '1');
     const child = successfulChild();
@@ -76,7 +77,7 @@ describe('bundled CLI helper launch', () => {
         containerId: 'mainContent',
         frameRate: 30,
         format: 'png',
-        retinaMode: 1,
+        retinaMode: true,
         name: 'out',
         force: false,
         overwrite: false,
