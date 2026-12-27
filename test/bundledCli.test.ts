@@ -57,9 +57,34 @@ describe('bundled CLI helper launch', () => {
     expect(spawnMock).toHaveBeenCalledOnce();
     const [binary, args, options] = spawnMock.mock.calls[0]!;
     expect(binary).toBe(process.execPath);
-    expect(args).toEqual([]);
+    expect(args).toEqual(['--force-device-scale-factor=1']);
     expect(options?.env?.[WHIM_HELPER_ENV]).toBe(WHIM_HELPER_VALUE);
     expect(options?.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
     expect(options?.env?.WHIM_JOB_CONFIG).toBeTypeOf('string');
+  });
+
+  it('omits --force-device-scale-factor=1 when retinaMode is 1', async () => {
+    vi.stubEnv(WHIM_BUNDLED_RUNTIME_ENV, WHIM_BUNDLED_RUNTIME_VALUE);
+    vi.stubEnv('ELECTRON_RUN_AS_NODE', '1');
+    const child = successfulChild();
+    spawnMock.mockReturnValue(child as unknown as ReturnType<typeof spawn>);
+
+    await encodeWithElectron(
+      {
+        startFrame: 0,
+        endFrame: 0,
+        containerId: 'mainContent',
+        frameRate: 30,
+        format: 'png',
+        retinaMode: 1,
+        name: 'out',
+        force: false,
+        overwrite: false,
+      },
+      { cwd: process.cwd(), stdout: { write() {} }, stderr: { write() {} } },
+    );
+
+    const [, args] = spawnMock.mock.calls[0]!;
+    expect(args).toEqual([]);
   });
 });

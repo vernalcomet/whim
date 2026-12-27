@@ -24,6 +24,7 @@ function optionsToArgs(options: EncodeOptions): string[] {
     options.name,
   ];
   if (options.quality !== undefined) args.push('--quality', options.quality);
+  if (options.retinaMode !== undefined) args.push('--retina-mode', String(options.retinaMode));
   if (options.force) args.push('--force');
   if (options.overwrite) args.push('--overwrite');
   return args;

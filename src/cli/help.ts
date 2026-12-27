@@ -21,6 +21,7 @@ Options:
   -fr, --frame-rate <number>     Frame rate (default: 30)
   -f,  --format <format>         mp4, png, webm, mov, alpha-png, alpha-webm, alpha-mov
   -q,  --quality <level>         Video quality: low, medium, high (default), xhigh
+  -r,  --retina-mode <0|1>       0: CSS pixel size (default), 1: Retina display resolution
   -n,  --name <name>             Output name without extension (default: out)
       --force                    Continue after page-side errors
       --overwrite                Allow replacing existing output
@@ -36,6 +37,9 @@ Notes:
   - --quality applies to video only (audio bitrate stays fixed). xhigh is
     near-maximum non-lossless quality. Supported for mp4, webm, mov (and
     alpha-webm); rejected for png, alpha-png, and alpha-mov.
+  - --retina-mode 0 (default) forces a device scale factor of 1 so a 1920x1080
+    container exports at 1920x1080 even on Retina displays. Use --retina-mode 1
+    to capture at the display's native Retina resolution.
   - Audio is trimmed to the inclusive frame range for video output.
   - Existing output requires --overwrite; --force does not overwrite files.
   - alpha-png, alpha-webm, and alpha-mov are disabled in v0.1.0.

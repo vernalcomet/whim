@@ -18,8 +18,11 @@ const config = {
 describe('Electron job configuration', () => {
   it('round-trips validated encode options', () => {
     expect(parseJobConfig(serializeJobConfig(config))).toEqual(config);
-    const withQuality = { ...config, options: { ...config.options, quality: 'xhigh' as const } };
-    expect(parseJobConfig(serializeJobConfig(withQuality))).toEqual(withQuality);
+    const withOptions = {
+      ...config,
+      options: { ...config.options, quality: 'xhigh' as const, retinaMode: 1 as const },
+    };
+    expect(parseJobConfig(serializeJobConfig(withOptions))).toEqual(withOptions);
   });
 
   it('rejects malformed or unsafe configurations', () => {

@@ -1,7 +1,7 @@
 import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import type { EncodeOptions } from '../cli/args.js';
+import { DEFAULT_RETINA_MODE, type EncodeOptions, type RetinaMode } from '../cli/args.js';
 import { throwIfCancelled } from '../shared/cancellation.js';
 import { frameCount, frameFileName } from '../shared/frames.js';
 import { readPngHeaderFromFile } from '../shared/png.js';
@@ -79,11 +79,13 @@ async function validateCapturedFrames(
   startFrame: number,
   expectedCount: number,
   geometry: ContainerGeometry,
+  retinaMode: RetinaMode,
 ): Promise<{ width: number; height: number }> {
   if (files.length !== expectedCount) {
     throw new Error('Capture returned an unexpected number of frames.');
   }
   let dimensions: { width: number; height: number } | undefined;
+  const allowDeviceScale = retinaMode === 1;
   const devicePixelRatio = geometry.devicePixelRatio ?? 1;
   for (let index = 0; index < files.length; index += 1) {
     const frame = startFrame + index;
@@ -101,10 +103,13 @@ async function validateCapturedFrames(
     const deviceHeight = Math.round(cssHeight * devicePixelRatio);
     const matchesCss = header.width === cssWidth && header.height === cssHeight;
     const matchesDevice =
-      header.width === deviceWidth && header.height === deviceHeight;
+      allowDeviceScale && header.width === deviceWidth && header.height === deviceHeight;
     if (!matchesCss && !matchesDevice) {
+      const expected = allowDeviceScale
+        ? `${cssWidth}x${cssHeight} CSS pixels or ${deviceWidth}x${deviceHeight} device pixels`
+        : `${cssWidth}x${cssHeight} pixels (retina mode is disabled)`;
       throw new Error(
-        `Captured frame ${frame} is ${header.width}x${header.height}; expected ${cssWidth}x${cssHeight} CSS pixels or ${deviceWidth}x${deviceHeight} device pixels. No resizing was performed.`,
+        `Captured frame ${frame} is ${header.width}x${header.height}; expected ${expected}. No resizing was performed.`,
       );
     }
     dimensions = { width: header.width, height: header.height };
@@ -265,6 +270,7 @@ export async function executeEncodeJob(
       options.startFrame,
       expectedCount,
       geometry,
+      options.retinaMode ?? DEFAULT_RETINA_MODE,
     );
 
     if (options.format === 'png' || options.format === 'alpha-png') {

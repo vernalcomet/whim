@@ -56,6 +56,8 @@ describe('parseArgs', () => {
       'alpha-webm',
       '-q',
       'xhigh',
+      '-r',
+      '1',
       '-n',
       'clip',
       '--force',
@@ -71,10 +73,15 @@ describe('parseArgs', () => {
         frameRate: 29.97,
         format: 'alpha-webm',
         quality: 'xhigh',
+        retinaMode: 1,
         name: 'clip',
         force: true,
         overwrite: true,
       },
+    });
+    expect(parseArgs(['-e', '0', '1', '--retina-mode=0'])).toMatchObject({
+      type: 'encode',
+      options: { retinaMode: 0 },
     });
   });
 
@@ -89,6 +96,10 @@ describe('parseArgs', () => {
     ['-e', '0', '1', '-c', 'a', '--container-id', 'b'],
     ['-e', '0', '1', '-q', 'low', '--quality', 'high'],
     ['-e', '0', '1', '-q', 'lossless'],
+    ['-e', '0', '1', '-r', '0', '--retina-mode', '1'],
+    ['-e', '0', '1', '-r', '2'],
+    ['-e', '0', '1', '-r', 'true'],
+    ['-e', '0', '1', '-r', '1.0'],
     ['-e', '0', '1', '-f', 'png', '-q', 'high'],
     ['-e', '0', '1', '-q', 'low', '-f', 'alpha-png'],
     ['-e', '0', '1', '-f', 'alpha-mov', '-q', 'xhigh'],

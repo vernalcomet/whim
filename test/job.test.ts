@@ -279,4 +279,75 @@ describe('encode job', () => {
     ).rejects.toThrow('Output already exists');
     expect(created).toBe(false);
   });
+
+  it('rejects 2x Retina captures unless retinaMode is 1', async () => {
+    const { cwd, dependencies } = await fixture();
+    const retinaGeometry = { ...geometry, devicePixelRatio: 2 };
+    const createRetinaSession: typeof dependencies.createCaptureSession = (options) => {
+      const coordinator = new RequestCoordinator('retina-job');
+      const backend: CaptureBackend = {
+        async send(message: WhimMessage) {
+          queueMicrotask(() => {
+            const base = {
+              source: PAGE_SOURCE,
+              version: PROTOCOL_VERSION,
+              sessionId: coordinator.sessionId,
+              requestId: message.requestId,
+            };
+            if (message.type === 'setup') {
+              coordinator.handleMessage({ ...base, type: 'ready', payload: { geometry: retinaGeometry } });
+            } else if (message.type === 'audio') {
+              coordinator.handleMessage({ ...base, type: 'audio', payload: { hasAudio: false } });
+            } else if (message.type === 'render') {
+              coordinator.handleMessage({
+                ...base,
+                type: 'rendered',
+                payload: { frame: (message.payload as { frame: number }).frame, geometry: retinaGeometry },
+              });
+            }
+          });
+        },
+        async capture() {
+          return png(640, 360, 6);
+        },
+      };
+      return new CaptureSession({
+        coordinator,
+        backend,
+        outputDir: options.outputDir,
+        audioOutputDir: options.audioOutputDir,
+        force: options.force,
+        onWarning: options.onWarning,
+        settleMs: 0,
+      });
+    };
+
+    const retinaDeps = {
+      ...dependencies,
+      createCaptureSession: createRetinaSession,
+      run: async (command: string, args: readonly string[]) => {
+        if (command.endsWith('/ffmpeg')) {
+          const outputPath = args.at(-1)!;
+          await writeFile(outputPath, png(640, 360, 2));
+        }
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    };
+
+    await expect(
+      executeEncodeJob(
+        jobOptions({ startFrame: 0, endFrame: 0, name: 'one', format: 'png' }),
+        cwd,
+        retinaDeps,
+      ),
+    ).rejects.toThrow('retina mode is disabled');
+
+    const result = await executeEncodeJob(
+      jobOptions({ startFrame: 1, endFrame: 1, name: 'two', format: 'png', retinaMode: 1 }),
+      cwd,
+      retinaDeps,
+    );
+    expect(result.outputWidth).toBe(640);
+    expect(result.outputHeight).toBe(360);
+  });
 });

@@ -9,7 +9,7 @@ import {
   isBundledRuntimeEnv,
 } from '../shared/bundle.js';
 import { serializeJobConfig } from '../shared/job.js';
-import type { EncodeOptions } from './args.js';
+import { DEFAULT_RETINA_MODE, type EncodeOptions } from './args.js';
 import type { CliIo } from './index.js';
 import { CliExitError } from './exit.js';
 
@@ -55,7 +55,14 @@ export async function encodeWithElectron(options: EncodeOptions, io: CliIo): Pro
     delete env.ELECTRON_RUN_AS_NODE;
     env[WHIM_HELPER_ENV] = WHIM_HELPER_VALUE;
   }
-  const child = spawn(electronBinary(), bundledRuntime ? [] : [helperPath()], {
+  const args: string[] = [];
+  if ((options.retinaMode ?? DEFAULT_RETINA_MODE) === 0) {
+    // Must be passed at process launch: Chromium ignores appendSwitch() for
+    // force-device-scale-factor on macOS once Electron starts evaluating JS.
+    args.push('--force-device-scale-factor=1');
+  }
+  if (!bundledRuntime) args.push(helperPath());
+  const child = spawn(electronBinary(), args, {
     cwd,
     env,
     shell: false,
